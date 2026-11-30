@@ -259,11 +259,7 @@ pub fn build_fit_tasks(csvs: &[PathBuf]) -> Result<Vec<FitTraceTask>, String> {
         let (headers, rows) = read_csv(csv_path)?;
         let groups = group_trace_rows(&headers, &rows, "corrected")?;
         for (roi, mut trace) in groups {
-            trace.sort_by(|left, right| {
-                left.0
-                    .partial_cmp(&right.0)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            trace.sort_by(|left, right| left.0.total_cmp(&right.0));
             tasks.push(FitTraceTask {
                 pos: position as i64,
                 channel,

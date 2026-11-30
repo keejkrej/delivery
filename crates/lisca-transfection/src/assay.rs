@@ -14,10 +14,6 @@ use crate::sample::parse_interval_minutes;
 /// Default frame interval (minutes) when assay.json omits a positive `interval.value`.
 pub const DEFAULT_INTERVAL_MINUTES: f64 = 10.0;
 
-/// Default second-pass onset-time (\(t_0\)) search cap (minutes). Explicit `0`
-/// still means onset fixed at 0. Basic translation–degradation model only.
-pub const DEFAULT_MAX_ONSET_MINUTES: f64 = 120.0;
-
 pub const ASSAY_FILENAME: &str = "assay.json";
 
 /// Studio wire id for this assay.
@@ -66,12 +62,6 @@ fn default_interval_unit() -> String {
 pub struct AssayAnalysisConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<AssayChannels>,
-    #[serde(
-        rename = "maxOnsetMinutes",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub max_onset_minutes: Option<f64>,
     #[serde(
         rename = "sampleChannels",
         default,
@@ -171,15 +161,6 @@ pub fn interval_minutes(assay_json: &AssayJsonFile) -> Result<f64, String> {
     .unwrap_or(DEFAULT_INTERVAL_MINUTES))
 }
 
-/// Second-pass onset-time search cap. `0` means onset fixed at 0.
-pub fn max_onset_minutes(assay_json: &AssayJsonFile) -> f64 {
-    assay_json
-        .analysis
-        .as_ref()
-        .and_then(|analysis| analysis.max_onset_minutes)
-        .unwrap_or(DEFAULT_MAX_ONSET_MINUTES)
-}
-
 /// Skip Otsu masks and use whole-ROI p10-background traces.
 pub fn skip_segment(assay_json: &AssayJsonFile) -> bool {
     assay_json
@@ -232,15 +213,29 @@ mod tests {
             "data": { "type": "nd2", "path": "" },
             "interval": { "value": 10, "unit": "minute" },
             "samples": [{ "name": "condA", "positions": "1:3" }],
-            "analysis": { "channels": { "segmentation": 0, "signal": [1] }, "maxOnsetMinutes": 30 }
+            "analysis": { "channels": { "segmentation": 0, "signal": [1] } }
         }"#;
         let assay: AssayJsonFile = serde_json::from_str(json).unwrap();
         assert_eq!(assay.type_, "transfection");
         assert_eq!(assay.interval.value, Some(10.0));
         assert_eq!(assay.samples.len(), 1);
-        assert_eq!(max_onset_minutes(&assay), 30.0);
         assert!(!skip_segment(&assay));
         assert_eq!(interval_minutes(&assay).unwrap(), 10.0);
+    }
+
+    #[test]
+    fn ignores_legacy_max_onset_minutes() {
+        let assay: AssayJsonFile = serde_json::from_str(
+            r#"{"analysis": {
+                "channels": {"segmentation": 0, "signal": [1]},
+                "maxOnsetMinutes": 0
+            }}"#,
+        )
+        .unwrap();
+        assert_eq!(analysis_signal_channels(&assay).unwrap(), vec![1]);
+        assert!(serde_json::to_value(assay).unwrap()["analysis"]
+            .get("maxOnsetMinutes")
+            .is_none());
     }
 
     #[test]
@@ -252,7 +247,6 @@ mod tests {
         let assay: AssayJsonFile = serde_json::from_str(json).unwrap();
         assert_eq!(assay.type_, "transfection");
         assert_eq!(interval_minutes(&assay).unwrap(), DEFAULT_INTERVAL_MINUTES);
-        assert_eq!(max_onset_minutes(&assay), DEFAULT_MAX_ONSET_MINUTES);
     }
 
     #[test]

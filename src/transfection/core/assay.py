@@ -23,9 +23,6 @@ from transfection.core.sample import (
 ASSAY_FILENAME = "assay.json"
 # Defaults when assay.json omits fields (transfection assay only — this package).
 DEFAULT_INTERVAL_MINUTES = 10.0
-# Second-pass onset-time (t0) search cap (minutes). Explicit 0 still means onset fixed at 0.
-# Basic translation–degradation model only (no protein maturation).
-DEFAULT_MAX_ONSET_MINUTES = 120.0
 
 
 MISSING_SAMPLES_FOR_PLOT = (
@@ -44,7 +41,6 @@ class AssayConfig:
     segmentation_channel: int
     signal_channels: tuple[int, ...]
     interval_minutes: float | None
-    max_onset_minutes: float
     skip_segment: bool
 
 
@@ -180,15 +176,6 @@ def _parse_assay(raw: dict[str, Any], *, path: Path) -> AssayConfig:
     if interval is None:
         interval = DEFAULT_INTERVAL_MINUTES
 
-    max_onset = DEFAULT_MAX_ONSET_MINUTES
-    if isinstance(analysis, dict) and analysis.get("maxOnsetMinutes") is not None:
-        try:
-            max_onset = float(analysis["maxOnsetMinutes"])
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{path}: analysis.maxOnsetMinutes must be a number") from exc
-        if max_onset < 0:
-            raise ValueError(f"{path}: analysis.maxOnsetMinutes must be >= 0")
-
     skip_segment = False
     if isinstance(analysis, dict) and analysis.get("skipSegment") is not None:
         skip_raw = analysis["skipSegment"]
@@ -205,6 +192,5 @@ def _parse_assay(raw: dict[str, Any], *, path: Path) -> AssayConfig:
         segmentation_channel=default_segmentation,
         signal_channels=signal_channels,
         interval_minutes=interval,
-        max_onset_minutes=max_onset,
         skip_segment=skip_segment,
     )

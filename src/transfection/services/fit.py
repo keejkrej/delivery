@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import math
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from transfection import core as paths
@@ -14,7 +12,9 @@ from transfection.core import (
     load_trace_csv,
     parse_trace_path,
 )
+from transfection.core.continuous_fit import FitResult, fit_points
 from transfection.core.export import write_csv_only
+from transfection.core.fit_region import select_fit_region
 from transfection.core.frame_time import frame_minutes
 from transfection.core.kinetics import LN2, half_life_minutes
 from transfection.core.parallel import worker_count
@@ -28,9 +28,10 @@ from transfection.core.workspace import analysis_position_table_csv
 #   onset_time                 t0  (minutes after acquisition start)
 #   expression_rate            m0·kTL  (initial protein-production slope)
 #   mrna_lifetime              ln(2)/δ  (half-life of delivered mRNA, minutes)
-#   protein_lifetime           ln(2)/β  (half-life of reporter protein, minutes)
+#   protein_lifetime           ln(2)/β for legacy fits, 0 for unmeasured
 #   baseline_intensity         additive baseline (not a kinetic rate)
-# Recover at plot/fit-curve time: β = ln(2)/protein_lifetime,
+# Recover at plot/fit-curve time: β = ln(2)/protein_lifetime for positive entries,
+# otherwise β = 0 for the unmeasured sentinel.
 # δ = ln(2)/mrna_lifetime, amplitude = expression_rate / (δ − β).
 # Paper Eq. (4): AUC = (ln 2)^2 · m0 k_TL · τ_mRNA · τ_EGFP holds only for these
 # half-lives. Trace-integrated AUC from fluorescence is a separate quantity.
@@ -45,33 +46,15 @@ OUTPUT_COLUMNS = (
 )
 OUTPUT_COLUMNS_WITH_CHANNEL = ("channel", *OUTPUT_COLUMNS)
 
-RATE_COARSE_CANDIDATE_COUNT = 24
-RATE_REFINE_CANDIDATE_COUNT = 12
-RATE_REFINE_PASSES = 2
-FIXED_ONSET_TIME = 0.0
-
-
-@dataclass(frozen=True)
-class FitResult:
-    baseline_intensity: float
-    protein_degradation_rate: float
-    mrna_degradation_rate: float
-    onset_time: float
-    expression_amplitude: float
-
-
 def run_fit_with_jobs(
     trace_csvs: list[Path],
     *,
     interval: float,
     output_csv: Path | None,
-    max_onset_minutes: float | None,
     results_workspace: Path | None = None,
 ) -> list[Path]:
-    if interval <= 0:
+    if not math.isfinite(interval) or interval <= 0:
         raise ValueError(f"--interval must be > 0, got {interval}")
-    if max_onset_minutes is not None and max_onset_minutes < 0:
-        raise ValueError(f"--max-onset-minutes must be >= 0, got {max_onset_minutes}")
 
     resolved_csvs = sorted(
         (csv_path.resolve() for csv_path in trace_csvs),
@@ -80,7 +63,6 @@ def run_fit_with_jobs(
     fit_df = compute_fit_table(
         resolved_csvs,
         interval=interval,
-        max_onset_minutes=max_onset_minutes,
     )
     workspace = results_workspace
     if workspace is None:
@@ -100,7 +82,6 @@ def integrate_fit_csvs(
         trace_csvs,
         interval=interval,
         output_csv=output_csv,
-        max_onset_minutes=0.0,
     )
 
 
@@ -108,226 +89,20 @@ def fit_trace(
     trace_df: pd.DataFrame,
     *,
     interval: float,
-    fixed_protein_degradation_rate: float | None = None,
-    max_onset_minutes: float | None = 0.0,
 ) -> FitResult | None:
-    sorted_df = trace_df.sort_values("t").reset_index(drop=True)
-    if len(sorted_df) < 3:
-        return None
-
+    """Fit only a detected rise and plateau, with protein degradation set to zero."""
+    sorted_df = trace_df.sort_values("t", kind="stable")
     times = frame_minutes(sorted_df["t"].to_numpy(dtype=float), interval)
-    values = sorted_df["corrected"].astype(float).to_numpy(dtype=float)
-    if not np.isfinite(times).all() or not np.isfinite(values).all():
+    values = sorted_df["corrected"].to_numpy(dtype=float)
+    region = select_fit_region(times, values)
+    if region is None:
         return None
-    if np.allclose(times, times[0]) or np.ptp(values) <= 1e-12:
-        return None
-
-    return _fit_trace_points(
-        times,
-        values,
-        fixed_protein_degradation_rate=fixed_protein_degradation_rate,
-        max_onset_minutes=max_onset_minutes,
+    return fit_points(
+        region.times,
+        region.values,
+        region.onset_upper,
+        min_onset_minutes=region.start,
     )
-
-
-def _fit_trace_points(
-    times: np.ndarray,
-    values: np.ndarray,
-    *,
-    fixed_protein_degradation_rate: float | None = None,
-    max_onset_minutes: float | None = 0.0,
-) -> FitResult | None:
-    positive_diffs = np.diff(times)
-    positive_diffs = positive_diffs[positive_diffs > 0]
-    if len(positive_diffs) == 0:
-        return None
-
-    max_time = max(float(times.max()), float(positive_diffs.min()), 1.0)
-    min_positive_dt = float(positive_diffs.min())
-    min_rate = max(1e-6, 1e-4 / max_time)
-    max_rate = max(min_rate * 10.0, 10.0 / min_positive_dt)
-
-    if fixed_protein_degradation_rate is not None:
-        return _fit_trace_points_with_fixed_protein(
-            times,
-            values,
-            fixed_protein_degradation_rate=fixed_protein_degradation_rate,
-            min_rate=min_rate,
-            max_rate=max_rate,
-            max_onset_minutes=max_onset_minutes,
-        )
-
-    protein_lower = math.log(min_rate)
-    protein_upper = math.log(max_rate)
-    mrna_lower = math.log(min_rate)
-    mrna_upper = math.log(max_rate)
-
-    best_result: FitResult | None = None
-    best_sse: float | None = None
-    for candidate_count in (
-        RATE_COARSE_CANDIDATE_COUNT,
-        *(RATE_REFINE_CANDIDATE_COUNT for _ in range(RATE_REFINE_PASSES)),
-    ):
-        protein_logs = np.linspace(protein_lower, protein_upper, candidate_count, dtype=float)
-        mrna_logs = np.linspace(mrna_lower, mrna_upper, candidate_count, dtype=float)
-
-        stage_best: tuple[float, FitResult] | None = None
-        best_indices: tuple[int, int] | None = None
-        for protein_index, protein_log in enumerate(protein_logs):
-            protein_degradation_rate = math.exp(float(protein_log))
-            for mrna_index, mrna_log in enumerate(mrna_logs):
-                mrna_degradation_rate = math.exp(float(mrna_log))
-                if mrna_degradation_rate <= protein_degradation_rate:
-                    continue
-                candidate = _evaluate_rate_candidate(
-                    times,
-                    values,
-                    protein_degradation_rate=protein_degradation_rate,
-                    mrna_degradation_rate=mrna_degradation_rate,
-                )
-                if candidate is None:
-                    continue
-                if stage_best is None or candidate[0] < stage_best[0]:
-                    stage_best = candidate
-                    best_indices = (protein_index, mrna_index)
-
-        if stage_best is None or best_indices is None:
-            break
-        if best_sse is None or stage_best[0] < best_sse:
-            best_sse = stage_best[0]
-            best_result = stage_best[1]
-
-        if candidate_count <= 1:
-            break
-        protein_index, mrna_index = best_indices
-        protein_lower = float(protein_logs[max(protein_index - 1, 0)])
-        protein_upper = float(protein_logs[min(protein_index + 1, len(protein_logs) - 1)])
-        mrna_lower = float(mrna_logs[max(mrna_index - 1, 0)])
-        mrna_upper = float(mrna_logs[min(mrna_index + 1, len(mrna_logs) - 1)])
-        if not (protein_upper > protein_lower and mrna_upper > mrna_lower):
-            break
-
-    return best_result
-
-
-def _fit_trace_points_with_fixed_protein(
-    times: np.ndarray,
-    values: np.ndarray,
-    *,
-    fixed_protein_degradation_rate: float,
-    min_rate: float,
-    max_rate: float,
-    max_onset_minutes: float | None,
-) -> FitResult | None:
-    if not math.isfinite(fixed_protein_degradation_rate) or fixed_protein_degradation_rate <= 0:
-        return None
-
-    mrna_min_rate = max(min_rate, fixed_protein_degradation_rate * 1.001)
-    if mrna_min_rate >= max_rate:
-        return None
-
-    best_result: FitResult | None = None
-    best_sse: float | None = None
-    for onset_index in _candidate_onset_indices(times, max_onset_minutes=max_onset_minutes):
-        t_onset = float(times[onset_index])
-        if np.count_nonzero(times >= t_onset) < 2:
-            continue
-
-        mrna_lower = math.log(mrna_min_rate)
-        mrna_upper = math.log(max_rate)
-        onset_best: tuple[float, FitResult] | None = None
-        for candidate_count in (
-            RATE_COARSE_CANDIDATE_COUNT,
-            *(RATE_REFINE_CANDIDATE_COUNT for _ in range(RATE_REFINE_PASSES)),
-        ):
-            mrna_logs = np.linspace(mrna_lower, mrna_upper, candidate_count, dtype=float)
-            stage_best: tuple[float, FitResult] | None = None
-            best_index: int | None = None
-            for index, mrna_log in enumerate(mrna_logs):
-                candidate = _evaluate_rate_candidate(
-                    times,
-                    values,
-                    protein_degradation_rate=fixed_protein_degradation_rate,
-                    mrna_degradation_rate=math.exp(float(mrna_log)),
-                    onset_time=t_onset,
-                )
-                if candidate is None:
-                    continue
-                if stage_best is None or candidate[0] < stage_best[0]:
-                    stage_best = candidate
-                    best_index = index
-
-            if stage_best is None or best_index is None:
-                break
-            if onset_best is None or stage_best[0] < onset_best[0]:
-                onset_best = stage_best
-
-            if candidate_count <= 1:
-                break
-            mrna_lower = float(mrna_logs[max(best_index - 1, 0)])
-            mrna_upper = float(mrna_logs[min(best_index + 1, len(mrna_logs) - 1)])
-            if not mrna_upper > mrna_lower:
-                break
-
-        if onset_best is None:
-            continue
-        if best_sse is None or onset_best[0] < best_sse:
-            best_sse = onset_best[0]
-            best_result = onset_best[1]
-
-    return best_result
-
-
-def _evaluate_rate_candidate(
-    times: np.ndarray,
-    values: np.ndarray,
-    *,
-    protein_degradation_rate: float,
-    mrna_degradation_rate: float,
-    onset_time: float = FIXED_ONSET_TIME,
-) -> tuple[float, FitResult] | None:
-    dt = np.maximum(times - onset_time, 0.0)
-    basis = np.exp(-protein_degradation_rate * dt) - np.exp(-mrna_degradation_rate * dt)
-    basis[times < onset_time] = 0.0
-    if not np.isfinite(basis).all():
-        return None
-
-    design = np.column_stack([np.ones_like(times), basis])
-    coefficients, *_ = np.linalg.lstsq(design, values, rcond=None)
-    baseline_intensity = float(coefficients[0])
-    expression_amplitude = float(coefficients[1])
-    if not math.isfinite(baseline_intensity) or not math.isfinite(expression_amplitude):
-        return None
-    if expression_amplitude <= 0:
-        return None
-
-    predicted = baseline_intensity + expression_amplitude * basis
-    if not np.isfinite(predicted).all():
-        return None
-
-    sse = float(np.square(predicted - values).sum())
-    if not math.isfinite(sse):
-        return None
-
-    return sse, FitResult(
-        baseline_intensity=baseline_intensity,
-        protein_degradation_rate=float(protein_degradation_rate),
-        mrna_degradation_rate=float(mrna_degradation_rate),
-        onset_time=float(onset_time),
-        expression_amplitude=expression_amplitude,
-    )
-
-
-def _candidate_onset_indices(times: np.ndarray, *, max_onset_minutes: float | None) -> range:
-    if max_onset_minutes is None or max_onset_minutes <= 0:
-        return range(1)
-
-    last_candidate_index = max(len(times) - 2, 0)
-    matching_indices = np.flatnonzero(times <= max_onset_minutes)
-    if len(matching_indices) == 0:
-        return range(1)
-    last_candidate_index = min(last_candidate_index, int(matching_indices[-1]))
-    return range(last_candidate_index + 1)
 
 
 def auc_from_fit_half_lives(
@@ -337,9 +112,12 @@ def auc_from_fit_half_lives(
 ) -> float:
     """Paper Eq. (4): AUC = (ln 2)^2 · m0 k_TL · τ_mRNA · τ_EGFP.
 
-    ``mrna_lifetime`` and ``protein_lifetime`` must be half-lives (ln(2)/rate).
+    Returns NaN if either half-life is nonpositive (including the unmeasured
+    protein lifetime sentinel).
     This is not the trace-integrated fluorescence AUC written to ``auc.csv``.
     """
+    if protein_lifetime <= 0 or mrna_lifetime <= 0:
+        return math.nan
     return (LN2**2) * expression_rate * mrna_lifetime * protein_lifetime
 
 
@@ -347,7 +125,11 @@ def derive_parameters(result: FitResult) -> dict[str, float]:
     expression_rate = result.expression_amplitude * (
         result.mrna_degradation_rate - result.protein_degradation_rate
     )
-    protein_lifetime = half_life_minutes(result.protein_degradation_rate)
+    protein_lifetime = (
+        half_life_minutes(result.protein_degradation_rate)
+        if result.protein_degradation_rate != 0
+        else 0.0
+    )
     mrna_lifetime = half_life_minutes(result.mrna_degradation_rate)
     return {
         "baseline_intensity": result.baseline_intensity,
@@ -365,7 +147,6 @@ def compute_fit_table(
     trace_csvs: list[Path],
     *,
     interval: float,
-    max_onset_minutes: float | None = 0.0,
 ) -> pd.DataFrame:
     tasks: list[tuple[int, int, dict[str, int], list[float], list[float], float]] = []
     for csv_path in trace_csvs:
@@ -392,17 +173,7 @@ def compute_fit_table(
     if not tasks:
         raise ValueError("No fit rows produced")
 
-    first_pass_results = _run_fit_tasks(tasks, fixed_protein_degradation_rate=None)
-    shared_protein_degradation_rate = _pooled_protein_degradation_rate(first_pass_results)
-    if shared_protein_degradation_rate is None:
-        rows = [_failed_fit_row(group_values) for _pos, _ch, group_values, *_ in tasks]
-    else:
-        rows = _run_fit_tasks(
-            tasks,
-            fixed_protein_degradation_rate=shared_protein_degradation_rate,
-            max_onset_minutes=max_onset_minutes,
-        )
-
+    rows = _run_fit_tasks(tasks)
     result = pd.DataFrame(rows)
     sort_columns = [column for column in ("pos", "channel", "roi") if column in result.columns]
     return result.sort_values(sort_columns).reset_index(drop=True)
@@ -410,28 +181,13 @@ def compute_fit_table(
 
 def _run_fit_tasks(
     tasks: list[tuple[int, int, dict[str, int], list[float], list[float], float]],
-    *,
-    fixed_protein_degradation_rate: float | None,
-    max_onset_minutes: float | None = 0.0,
 ) -> list[dict[str, object]]:
     max_workers = worker_count(len(tasks))
-    payloads = ((task, fixed_protein_degradation_rate, max_onset_minutes) for task in tasks)
     if max_workers == 1:
-        return [_fit_trace_task(payload) for payload in payloads]
+        return [_fit_trace_task(task) for task in tasks]
 
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
-        return list(executor.map(_fit_trace_task, payloads))
-
-
-def _pooled_protein_degradation_rate(rows: list[dict[str, object]]) -> float | None:
-    successful_rates = [
-        float(row["protein_degradation_rate"])
-        for row in rows
-        if bool(row["success"]) and row.get("protein_degradation_rate") is not None
-    ]
-    if not successful_rates:
-        return None
-    return float(np.median(np.asarray(successful_rates, dtype=float)))
+        return list(executor.map(_fit_trace_task, tasks))
 
 
 def _failed_fit_row(group_values: dict[str, int]) -> dict[str, object]:
@@ -450,21 +206,14 @@ def _failed_fit_row(group_values: dict[str, int]) -> dict[str, object]:
 
 
 def _fit_trace_task(
-    payload: tuple[
-        tuple[int, int, dict[str, int], list[float], list[float], float],
-        float | None,
-        float | None,
-    ]
+    task: tuple[int, int, dict[str, int], list[float], list[float], float],
 ) -> dict[str, object]:
-    task, fixed_protein_degradation_rate, max_onset_minutes = payload
     _position, _channel, group_values, raw_times, raw_values, interval = task
     row: dict[str, object] = dict(group_values)
     trace_df = pd.DataFrame({"t": raw_times, "corrected": raw_values})
     fit_result = fit_trace(
         trace_df,
         interval=interval,
-        fixed_protein_degradation_rate=fixed_protein_degradation_rate,
-        max_onset_minutes=max_onset_minutes,
     )
     if fit_result is None:
         row.update(_failed_fit_row(group_values))
@@ -499,7 +248,6 @@ def run_fit(
     *,
     workspace: Path,
     interval: float,
-    max_onset_minutes: float = 0.0,
     assay: Path | None = None,
 ) -> list[Path]:
     trace_csvs = paths.discover_trace_csvs(paths.workspace_analysis_dir(workspace))
@@ -507,6 +255,5 @@ def run_fit(
         trace_csvs,
         interval=interval,
         output_csv=None,
-        max_onset_minutes=max_onset_minutes,
         results_workspace=workspace,
     )

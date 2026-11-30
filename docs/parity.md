@@ -14,7 +14,7 @@ On a tiny synthetic workspace (`roi/` 4×4×4 T, 2 channels, one ROI, sample
 | --- | --- | --- |
 | Traces | `analysis/Pos1/ch1.csv` | `1e-6` |
 | AUC | `analysis/Pos1/auc.csv` | `1e-6` |
-| Kinetic fit | `analysis/Pos1/fit.csv` | `2e-2` vs Python CLI (grid-search / `lstsq` backends) |
+| Kinetic fit | `analysis/Pos1/fit.csv` | `2e-2` vs Python CLI (detected fit region, continuous onset, no protein degradation); success flags and zero lifetime sentinel match exactly |
 | Results tables | `results/condA/{traces,auc,fit}.xlsx` | same numeric columns as the analysis CSVs (xlsx values, not pixels) |
 | Plot-fit scatter | `results/condA/expression_rate_vs_onset_time.png`, `results/condA/expression_rate_vs_mrna_lifetime.png` | existence only (both CLIs; no pixel diff) |
 
@@ -23,7 +23,7 @@ Smart-exclusion and SlimSAM stay in lisca. Optional ONNX pattern U-Net
 (`--features onnx`) is assay-owned; Otsu is the CSV-parity default.
 
 Analysis stages (`traces` / `auc` / `fit`) are sample-agnostic: they write
-`analysis/PosN/*.csv` from `roi/` + `assay.json` interval/channels/maxOnset and
+`analysis/PosN/*.csv` from `roi/` + `assay.json` interval/channels and
 do **not** require `samples[]`. Plot *services* (`run_plot_*`) read those
 CSVs and write PNG only. `publish_sample_traces_xlsx` /
 `publish_sample_tables_xlsx` write `results/<sample>/*.xlsx`. CLI `plot-*` and
@@ -54,6 +54,9 @@ shared-y figure each):
 
 CSV / table contract: **`docs/schema.md`** (locked headers). Parity compares
 those columns. Lifetimes are half-lives \(\ln(2)/\mathrm{rate}\) in minutes.
+The default fit's zero `protein_lifetime` is an unmeasured sentinel, not a
+half-life. See [kinetic fitting](fitting.md) for its interpretation and onset
+benchmark.
 Rates \(\beta,\delta\) and amplitude are reconstructed at plot time and are
 **not** written. No `*_decay_rate` aliases.
 

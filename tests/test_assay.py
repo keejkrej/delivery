@@ -122,7 +122,6 @@ def _minimal_assay(**overrides: object) -> dict:
         "interval": {"value": 10, "unit": "minute"},
         "samples": [{"name": "condA", "positions": "1"}],
         "analysis": {
-            "maxOnsetMinutes": 30,
             "channels": {"segmentation": 0, "signal": [1]},
         },
     }
@@ -137,7 +136,6 @@ def test_load_assay_json(tmp_path: Path) -> None:
     assert config.assay_type == "transfection"
     assert config.name == "fixture"
     assert config.interval_minutes == 10.0
-    assert config.max_onset_minutes == 30.0
     assert config.skip_segment is False
     assert config.segmentation_channel == 0
     assert config.mapping["condA"].signal_channels == [1]
@@ -151,7 +149,6 @@ def test_skip_segment_from_analysis(tmp_path: Path) -> None:
         json.dumps(
             _minimal_assay(
                 analysis={
-                    "maxOnsetMinutes": 30,
                     "skipSegment": True,
                     "channels": {"segmentation": 0, "signal": [1]},
                 }
@@ -163,8 +160,8 @@ def test_skip_segment_from_analysis(tmp_path: Path) -> None:
     assert config.skip_segment is True
 
 
-def test_default_max_onset_when_analysis_omitted_channels_required(tmp_path: Path) -> None:
-    from transfection.core.assay import DEFAULT_INTERVAL_MINUTES, DEFAULT_MAX_ONSET_MINUTES
+def test_default_interval_when_value_is_null(tmp_path: Path) -> None:
+    from transfection.core.assay import DEFAULT_INTERVAL_MINUTES
 
     path = tmp_path / "assay.json"
     assay = _minimal_assay()
@@ -173,8 +170,6 @@ def test_default_max_onset_when_analysis_omitted_channels_required(tmp_path: Pat
     path.write_text(json.dumps(assay), encoding="utf-8")
 
     config = load_assay(path)
-    assert config.max_onset_minutes == DEFAULT_MAX_ONSET_MINUTES
-    assert DEFAULT_MAX_ONSET_MINUTES == 120.0
     assert config.interval_minutes == DEFAULT_INTERVAL_MINUTES
     assert DEFAULT_INTERVAL_MINUTES == 10.0
 

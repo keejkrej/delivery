@@ -1,7 +1,6 @@
 from transfection.core.assay import (
     ASSAY_FILENAME,
     DEFAULT_INTERVAL_MINUTES,
-    DEFAULT_MAX_ONSET_MINUTES,
     MISSING_SAMPLES_FOR_PLOT,
     AssayConfig,
     load_assay,
@@ -91,7 +90,6 @@ __all__ = [
     "ANALYSIS_DIRNAME",
     "ASSAY_FILENAME",
     "DEFAULT_INTERVAL_MINUTES",
-    "DEFAULT_MAX_ONSET_MINUTES",
     "MISSING_SAMPLES_FOR_PLOT",
     "AssayConfig",
     "DEFAULT_QUARTILES",

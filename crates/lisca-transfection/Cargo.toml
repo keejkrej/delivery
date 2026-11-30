@@ -18,6 +18,7 @@ path = "src/bin/lisca-analyze.rs"
 
 [features]
 default = []
+legacy = []
 # Dense fg/bg U-Net (`keejkrej/single-cell-pattern-unet`) for SegmentBackend::Onnx.
 # Studio should enable this feature; Otsu remains the Python-parity default.
 onnx = ["dep:ort"]

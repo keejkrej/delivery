@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::assay::{interval_minutes, max_onset_minutes, skip_segment, AssayJsonFile};
+use crate::assay::{interval_minutes, skip_segment, AssayJsonFile};
 use crate::auc::run_auc;
 use crate::fit::{default_fit_jobs, run_fit};
 use crate::plot_stages::{run_plot_auc, run_plot_fit, run_plot_traces};
@@ -42,8 +42,7 @@ pub fn run_pipeline_with_mode(
     }
     run_traces_with_mode(workspace, &mapping, jobs, full_frame)?;
     run_auc(workspace, interval)?;
-    let max_onset = max_onset_minutes(assay_json);
-    run_fit(workspace, interval, max_onset, default_fit_jobs())?;
+    run_fit(workspace, interval, default_fit_jobs())?;
     let samples = require_samples(&mapping)?;
     publish_sample_traces_xlsx(workspace, samples)?;
     run_plot_traces(workspace, &mapping, interval, None)?;

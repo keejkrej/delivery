@@ -57,6 +57,10 @@ Uses a local `.uv` and `uv sync`.
 
 Typical flow is **analysis stages then plot stages**. Re-run plot after style changes without re-fitting. If `samples[]` is missing, traces/auc/fit still write `analysis/`; plot/results fail with a clear error.
 
+Fit selects the rise and plateau before any sustained decline, estimates
+onset time between frames, and does not estimate protein lifetime.
+See [kinetic fitting](docs/fitting.md) for the model assumptions and synthetic benchmark.
+
 ## Run (Rust)
 
 Requires **Rust 1.85+** (crate `rust-version`). Plotting via `mplot` needs
