@@ -32,6 +32,7 @@ from transfection.core.kinetics import (
     degradation_rate_per_minute,
     expression_amplitude_from_observables,
     half_life_minutes,
+    protein_degradation_rate_per_minute,
 )
 from transfection.core.sample_pack import (
     concat_sample_tables,
@@ -223,7 +224,9 @@ def _ensure_fit_model_columns(df: pd.DataFrame) -> None:
         protein_lifetime = df["protein_lifetime"]
     if protein_rate is None and protein_lifetime is not None:
         df["protein_degradation_rate"] = protein_lifetime.map(
-            lambda value: degradation_rate_per_minute(float(value)) if pd.notna(value) else np.nan
+            lambda value: protein_degradation_rate_per_minute(float(value))
+            if pd.notna(value)
+            else np.nan
         )
         protein_rate = df["protein_degradation_rate"]
 
@@ -292,6 +295,21 @@ def write_fit_boxplot(
     as_hours: bool = False,
 ) -> None:
     parameter_df = df.dropna(subset=[parameter]).copy()
+    if "success" in parameter_df.columns:
+        parameter_df = parameter_df.loc[parameter_df["success"]].copy()
+    if parameter == "protein_lifetime":
+        lifetime = parameter_df[parameter]
+        parameter_df = parameter_df.loc[np.isfinite(lifetime) & (lifetime > 0)].copy()
+    all_failed = "success" in df.columns and not df["success"].any()
+    if parameter_df.empty and (parameter == "protein_lifetime" or all_failed):
+        message = "Protein lifetime not measured" if parameter == "protein_lifetime" else "No successful fits"
+        fig, ax = plt.subplots(figsize=plot_layout.FIGURE_SIZE_SINGLE_IN)
+        ax.set_axis_off()
+        ax.text(0.5, 0.5, message, ha="center", va="center")
+        output_plot.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_plot, dpi=plot_layout.FIGURE_DPI, bbox_inches="tight")
+        plt.close(fig)
+        return
     if as_hours:
         parameter_df[parameter] = parameter_df[parameter] / MINUTES_PER_HOUR
     if log_scale:
@@ -572,11 +590,11 @@ def fitted_trace_values(times_minutes: np.ndarray, fit_row: pd.Series) -> np.nda
         fit_row
     )
     dt = np.maximum(times_minutes - onset_time, 0.0)
-    predicted = baseline_intensity + expression_amplitude * (
-        np.exp(-protein_degradation_rate * dt) - np.exp(-mrna_degradation_rate * dt)
-    )
-    predicted[times_minutes < onset_time] = baseline_intensity
-    return predicted
+    if protein_degradation_rate == 0:
+        basis = -np.expm1(-mrna_degradation_rate * dt)
+    else:
+        basis = np.exp(-protein_degradation_rate * dt) - np.exp(-mrna_degradation_rate * dt)
+    return baseline_intensity + expression_amplitude * basis
 
 
 def _optional_float(fit_row: pd.Series, name: str) -> float | None:
@@ -594,7 +612,7 @@ def _kinetic_model_terms(fit_row: pd.Series) -> tuple[float, float, float]:
     expression_amplitude = _optional_float(fit_row, "expression_amplitude")
     expression_rate = _optional_float(fit_row, "expression_rate")
     if protein_degradation_rate is None and protein_lifetime is not None:
-        protein_degradation_rate = degradation_rate_per_minute(protein_lifetime)
+        protein_degradation_rate = protein_degradation_rate_per_minute(protein_lifetime)
     if mrna_degradation_rate is None and mrna_lifetime is not None:
         mrna_degradation_rate = degradation_rate_per_minute(mrna_lifetime)
     if expression_amplitude is None and expression_rate is not None and protein_lifetime is not None and mrna_lifetime is not None:
@@ -690,8 +708,10 @@ def write_fitted_trace_panel(
         matched_traces += 1
 
     if matched_traces == 0:
-        plt.close(fig)
-        raise ValueError("No successful fit rows matched the sample Traces")
+        if not fit_lookup.empty:
+            plt.close(fig)
+            raise ValueError("No successful fit rows matched the sample Traces")
+        ax.text(0.5, 0.5, "No successful fits", transform=ax.transAxes, ha="center", va="center")
 
     ax.set_title(
         plot_traces.subplot_title(sample, matched_traces)

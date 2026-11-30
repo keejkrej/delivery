@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from transfection.services.fit import run_fit
 from transfection.services.plot_auc import run_plot_auc
 from transfection.services.plot_fit import run_plot_fit
 from transfection.services.plot_traces import run_plot_traces
@@ -27,7 +28,6 @@ def _write_plot_workspace(tmp_path: Path) -> Path:
                     }
                 ],
                 "analysis": {
-                    "maxOnsetMinutes": 120,
                     "channels": {"segmentation": 0, "signal": [1]},
                 },
             }
@@ -98,3 +98,13 @@ def test_plot_fit_service_writes_png_not_xlsx(tmp_path: Path) -> None:
     assert (sample / "expression_rate_vs_mrna_lifetime.png").is_file()
     assert not (sample / "fit.xlsx").exists()
     _assert_no_xlsx(workspace)
+
+
+def test_plot_fit_service_handles_all_rejected_traces(tmp_path: Path) -> None:
+    workspace = _write_plot_workspace(tmp_path)
+    [fit_csv] = run_fit(workspace=workspace, interval=10.0)
+    assert pd.read_csv(fit_csv)["success"].tolist() == [False]
+    written = run_plot_fit(workspace, output=None, interval=10.0, columns=None)
+    assert workspace / "results" / "condA" / "traces_fit.png" in written
+    assert workspace / "results" / "onset_time.png" in written
+    assert all(path.stat().st_size > 0 for path in written)

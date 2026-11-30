@@ -19,10 +19,11 @@ use lisca_transfection::{
 };
 use tempfile::tempdir;
 
-use support::transfection_fixture::{SyntheticWorkspace, INTERVAL_MINUTES};
+use support::transfection_fixture::{
+    foreground_pixel, SyntheticWorkspace, AMPLITUDE, BASELINE, INTERVAL_MINUTES, ONSET_MINUTES,
+};
 use support::transfection_reference::{
-    approx_eq, fit_trace_table, integrate_trace, masked_roi_metrics, FitResult, AUC_REL_TOL,
-    FIT_CLI_REL_TOL, FIT_REL_TOL,
+    approx_eq, integrate_trace, masked_roi_metrics, AUC_REL_TOL, FIT_CLI_REL_TOL, FIT_REL_TOL,
 };
 
 fn read_assay_json(workspace: &Path) -> AssayJsonFile {
@@ -144,14 +145,14 @@ fn auc_stage_matches_reference_trapz() {
 }
 
 #[test]
-fn fit_stage_matches_transfection_reference_fit() {
+fn fit_stage_recovers_known_saturating_trace() {
     let temp = tempdir().expect("tempdir");
     let fixture = SyntheticWorkspace::build(temp.path());
     let assay = read_assay_json(&fixture.root);
     let mapping = build_sample_mapping(&assay).expect("mapping");
     run_traces(&fixture.root, &mapping, 1).expect("traces");
 
-    run_fit(&fixture.root, INTERVAL_MINUTES, 0.0, 1).expect("fit");
+    run_fit(&fixture.root, INTERVAL_MINUTES, 1).expect("fit");
     let csv_path = fixture.root.join("analysis").join("Pos1").join("fit.csv");
     let (headers, rows) = read_results_csv(&csv_path);
     assert!(
@@ -174,43 +175,166 @@ fn fit_stage_matches_transfection_reference_fit() {
     let row = &rows[0];
     assert_eq!(row["success"], "true");
 
-    let trace_path = fixture.root.join("analysis").join("Pos1").join("ch1.csv");
-    let (_, ts_rows) = read_results_csv(&trace_path);
-    let mut trace_times = Vec::new();
-    let mut trace_values = Vec::new();
-    for ts_row in ts_rows {
-        trace_times.push(parse_f64(&ts_row["t"]));
-        trace_values.push(parse_f64(&ts_row["corrected"]));
+    assert_eq!(parse_f64(&row["protein_lifetime"]), 0.0);
+    for (column, expected) in [
+        ("baseline_intensity", BASELINE),
+        ("onset_time", ONSET_MINUTES),
+        ("mrna_lifetime", INTERVAL_MINUTES),
+        (
+            "expression_rate",
+            AMPLITUDE * std::f64::consts::LN_2 / INTERVAL_MINUTES,
+        ),
+    ] {
+        let actual = parse_f64(&row[column]);
+        assert!(
+            approx_eq(actual, expected, FIT_REL_TOL),
+            "{column}: {actual} vs {expected}"
+        );
     }
-    let reference =
-        fit_trace_table(&trace_times, &trace_values, INTERVAL_MINUTES).expect("reference fit");
+}
 
-    assert!(approx_eq(
-        parse_f64(&row["baseline_intensity"]),
-        reference.baseline_intensity,
-        FIT_REL_TOL
-    ));
-    assert!(approx_eq(
-        parse_f64(&row["onset_time"]),
-        reference.onset_time,
-        FIT_REL_TOL
-    ));
-    assert!(approx_eq(
-        parse_f64(&row["protein_lifetime"]),
-        support::transfection_reference::half_life_minutes(reference.protein_degradation_rate),
-        FIT_REL_TOL
-    ));
-    assert!(approx_eq(
-        parse_f64(&row["mrna_lifetime"]),
-        support::transfection_reference::half_life_minutes(reference.mrna_degradation_rate),
-        FIT_REL_TOL
-    ));
-    assert!(approx_eq(
-        parse_f64(&row["expression_rate"]),
-        reference.expression_amplitude
-            * (reference.mrna_degradation_rate - reference.protein_degradation_rate),
-        FIT_REL_TOL
-    ));
+#[cfg(feature = "legacy")]
+#[test]
+fn legacy_fit_writes_capped_onsets_and_pools_protein_lifetimes() {
+    use std::io::Write;
+
+    let workspace = tempdir().expect("tempdir");
+    let analysis = workspace.path().join("analysis/Pos1");
+    fs::create_dir_all(&analysis).expect("analysis directory");
+    let mut trace = fs::File::create(analysis.join("ch1.csv")).expect("trace CSV");
+    writeln!(trace, "roi,t,area,background,sum,corrected").unwrap();
+    for (roi, protein_rate) in [(1, 0.004_f64), (2, 0.008_f64)] {
+        for frame in 0..30 {
+            let elapsed = (f64::from(frame) * INTERVAL_MINUTES - 20.0).max(0.0);
+            let intensity =
+                10.0 + 100.0 * ((-protein_rate * elapsed).exp() - (-0.05 * elapsed).exp());
+            writeln!(trace, "{roi},{frame},1,0,{intensity},{intensity}").unwrap();
+        }
+    }
+
+    let paths = lisca_transfection::legacy::run_fit(workspace.path(), INTERVAL_MINUTES, 0.0, 2)
+        .expect("legacy fit");
+    let (_, rows) = read_results_csv(&paths[0]);
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(row["success"], "true");
+        assert_eq!(parse_f64(&row["onset_time"]), 0.0);
+        assert!(parse_f64(&row["protein_lifetime"]) > 0.0);
+    }
+    assert_eq!(rows[0]["protein_lifetime"], rows[1]["protein_lifetime"]);
+}
+
+const OFF_GRID_START_FRAME: u32 = 15;
+const OFF_GRID_ONSET: f64 = 164.0;
+const OFF_GRID_RATE: f64 = 0.034;
+
+fn write_off_grid_trace(path: &Path) {
+    let mut csv = fs::File::create(path).expect("write trace");
+    use std::io::Write;
+    writeln!(csv, "roi,t,area,background,sum,corrected").unwrap();
+    // Out of order and irregular, with an off-grid onset after the former
+    // 120-minute cap and discordant duplicates whose median is the clean value.
+    for (frame, offset) in [
+        (5, 0.0),
+        (0, 0.0),
+        (1, 120.0),
+        (3, 0.0),
+        (1, 0.0),
+        (8, 0.0),
+        (11, 0.0),
+        (1, -30.0),
+        (13, 0.0),
+        (16, 0.0),
+        (20, 0.0),
+        (23, 0.0),
+    ] {
+        let frame = OFF_GRID_START_FRAME + frame;
+        let minute = f64::from(frame) * INTERVAL_MINUTES;
+        let value = BASELINE
+            + AMPLITUDE * (1.0 - (-OFF_GRID_RATE * (minute - OFF_GRID_ONSET).max(0.0)).exp())
+            + offset;
+        writeln!(csv, "1,{frame},1,0,{value},{value}").unwrap();
+    }
+}
+
+fn append_no_rise_trace(path: &Path) {
+    use std::io::Write;
+    let mut csv = fs::OpenOptions::new().append(true).open(path).unwrap();
+    // A full-length bleaching control with one isolated spike is not a rise.
+    for frame in 0..12 {
+        let value = 20 - frame + if frame == 4 { 40 } else { 0 };
+        writeln!(csv, "2,{frame},1,0,{value},{value}").unwrap();
+    }
+}
+
+#[test]
+fn fit_stage_recovers_interior_onset_and_no_rise_does_not_change_other_fits() {
+    let temp = tempdir().expect("tempdir");
+    let analysis_pos = temp.path().join("analysis/Pos1");
+    fs::create_dir_all(&analysis_pos).expect("analysis dir");
+    let trace_path = analysis_pos.join("ch1.csv");
+    write_off_grid_trace(&trace_path);
+    fs::write(
+        temp.path().join("assay.json"),
+        r#"{"analysis":{"maxOnsetMinutes":0}}"#,
+    )
+    .expect("write assay with retired cap");
+    let output = Command::new(env!("CARGO_BIN_EXE_lisca-analyze"))
+        .arg("fit")
+        .arg(temp.path())
+        .output()
+        .expect("run Rust CLI");
+    assert!(
+        output.status.success(),
+        "lisca-analyze fit failed: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let fit_path = analysis_pos.join("fit.csv");
+    let (_, before) = read_results_csv(&fit_path);
+    let row = &before[0];
+    assert_eq!(row["success"], "true");
+    assert_eq!(parse_f64(&row["protein_lifetime"]), 0.0);
+    for (column, expected) in [
+        ("baseline_intensity", BASELINE),
+        ("onset_time", OFF_GRID_ONSET),
+        ("mrna_lifetime", std::f64::consts::LN_2 / OFF_GRID_RATE),
+        ("expression_rate", AMPLITUDE * OFF_GRID_RATE),
+    ] {
+        let actual = parse_f64(&row[column]);
+        assert!(
+            approx_eq(actual, expected, FIT_REL_TOL),
+            "{column}: {actual} vs {expected}"
+        );
+    }
+
+    append_no_rise_trace(&trace_path);
+    run_fit(temp.path(), INTERVAL_MINUTES, 2).expect("parallel fit");
+    let (_, after) = read_results_csv(&fit_path);
+    assert_eq!(after.len(), 2);
+    assert_eq!(&after[0], row);
+    assert_eq!(after[1]["success"], "false");
+    assert!(FIT_ANALYSIS_HEADERS[1..FIT_ANALYSIS_HEADERS.len() - 1]
+        .iter()
+        .all(|&column| after[1][column].is_empty()));
+}
+
+#[test]
+fn rust_cli_rejects_removed_onset_flag() {
+    for args in [
+        &["fit", "--max-onset-minutes", "0"][..],
+        &["pipeline", "--max-onset-minutes=0"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_lisca-analyze"))
+            .args(args)
+            .output()
+            .expect("run Rust CLI");
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--max-onset-minutes was removed"),
+            "{stderr}"
+        );
+    }
 }
 
 /// Python CLI vs Rust on the same synthetic workspace (the point of co-locating).
@@ -264,10 +388,9 @@ fn python_and_rust_csvs_match_on_synthetic_workspace() {
         &transfection_root,
         "fit",
         &workspace,
-        &[("--interval", &interval), ("--max-onset-minutes", "0")],
+        &[("--interval", &interval)],
     );
     let python_fit = fs::read_to_string(analysis_pos.join("fit.csv")).expect("python fit");
-    set_positive_onset_for_log_plots(&analysis_pos.join("fit.csv"));
 
     run_transfection(
         &transfection_root,
@@ -299,24 +422,25 @@ fn python_and_rust_csvs_match_on_synthetic_workspace() {
     remove_result_outputs(&fixture.root);
 
     fs::remove_file(analysis_pos.join("fit.csv")).ok();
-    run_fit(&fixture.root, INTERVAL_MINUTES, 0.0, 1).expect("rust fit");
+    run_fit(&fixture.root, INTERVAL_MINUTES, 1).expect("rust fit");
     let rust_fit = fs::read_to_string(analysis_pos.join("fit.csv")).expect("rust fit");
     compare_csv_numeric_str(
         &rust_fit,
         &python_fit,
-        &[
-            "baseline_intensity",
-            "protein_lifetime",
-            "mrna_lifetime",
-            "onset_time",
-            "expression_rate",
-        ],
+        &FIT_ANALYSIS_HEADERS[..FIT_ANALYSIS_HEADERS.len() - 1],
         FIT_CLI_REL_TOL,
     );
     assert_csv_headers(&python_fit, FIT_ANALYSIS_HEADERS, "python fit");
     assert_csv_headers(&rust_fit, FIT_ANALYSIS_HEADERS, "rust fit");
+    for fit in [&python_fit, &rust_fit] {
+        let row = csv::Reader::from_reader(fit.as_bytes())
+            .records()
+            .next()
+            .expect("fit row")
+            .expect("valid row");
+        assert!(row[FIT_ANALYSIS_HEADERS.len() - 1].eq_ignore_ascii_case("true"));
+    }
 
-    set_positive_onset_for_log_plots(&analysis_pos.join("fit.csv"));
     let samples = require_samples(&mapping).expect("samples");
     publish_sample_traces_xlsx(&fixture.root, samples).expect("traces xlsx");
     run_plot_traces(&fixture.root, &mapping, INTERVAL_MINUTES, None).expect("rust plot-traces");
@@ -385,6 +509,83 @@ fn python_and_rust_csvs_match_on_synthetic_workspace() {
     assert_no_dropped_names(&python_fit_xlsx, "python fit xlsx");
     assert_no_dropped_names(&rust_fit_xlsx, "rust fit xlsx");
     assert_frozen_workspace_tree(&fixture.root, "rust");
+
+    // Also compare an irregular trace with a late, off-grid onset and a
+    // no-rise control.
+    let trace_path = analysis_pos.join("ch1.csv");
+    write_off_grid_trace(&trace_path);
+    append_no_rise_trace(&trace_path);
+    run_transfection(
+        &transfection_root,
+        "fit",
+        &workspace,
+        &[("--interval", &interval)],
+    );
+    let fit_path = analysis_pos.join("fit.csv");
+    let (_, python_fit) = read_results_csv(&fit_path);
+    fs::remove_file(&fit_path).expect("remove Python fit fixture");
+    let output = Command::new(env!("CARGO_BIN_EXE_lisca-analyze"))
+        .args(["fit", &workspace, "--interval", &interval])
+        .output()
+        .expect("run Rust CLI");
+    assert!(
+        output.status.success(),
+        "lisca-analyze fit failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (_, rust_fit) = read_results_csv(&fit_path);
+    for rows in [&python_fit, &rust_fit] {
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["roi"], "1");
+        assert_eq!(rows[1]["roi"], "2");
+        assert!(rows[0]["success"].eq_ignore_ascii_case("true"));
+        assert!(rows[1]["success"].eq_ignore_ascii_case("false"));
+    }
+    for &column in &FIT_ANALYSIS_HEADERS[1..FIT_ANALYSIS_HEADERS.len() - 1] {
+        let actual = parse_f64(&rust_fit[0][column]);
+        let expected = parse_f64(&python_fit[0][column]);
+        assert!(
+            approx_eq(actual, expected, FIT_CLI_REL_TOL),
+            "{column}: {actual} vs {expected}"
+        );
+        assert!(python_fit[1][column].is_empty());
+        assert!(rust_fit[1][column].is_empty());
+    }
+}
+
+#[test]
+fn plot_fit_writes_placeholders_without_successful_fits() {
+    let temp = tempdir().expect("tempdir");
+    let fixture = SyntheticWorkspace::build(temp.path());
+    let assay = read_assay_json(&fixture.root);
+    let mapping = build_sample_mapping(&assay).expect("mapping");
+    let pos = fixture.root.join("analysis/Pos1");
+    fs::create_dir_all(&pos).unwrap();
+    let trace_path = pos.join("ch1.csv");
+    fs::write(&trace_path, "roi,t,area,background,sum,corrected\n").unwrap();
+    append_no_rise_trace(&trace_path);
+    run_fit(&fixture.root, INTERVAL_MINUTES, 1).expect("fit");
+    assert_eq!(
+        read_results_csv(&pos.join("fit.csv")).1[0]["success"],
+        "false"
+    );
+
+    run_plot_fit(&fixture.root, &mapping, INTERVAL_MINUTES, None).expect("plot-fit");
+
+    for name in ["traces_fit.png", "traces_fit_shared_y.png"] {
+        assert_nonempty_png(
+            &sample_results_dir(&fixture.root).join(name),
+            "trace placeholder",
+        );
+    }
+    for name in ROOT_PNGS.iter().filter(|&&name| name != "auc.png") {
+        assert_nonempty_png(
+            &fixture.root.join("results").join(name),
+            "summary placeholder",
+        );
+    }
+    assert!(!fit_scatter_png(&fixture.root).exists());
+    assert!(!fit_lifetime_scatter_png(&fixture.root).exists());
 }
 
 #[test]
@@ -394,8 +595,7 @@ fn plot_fit_writes_expression_rate_vs_onset_time_png() {
     let assay = read_assay_json(&fixture.root);
     let mapping = build_sample_mapping(&assay).expect("mapping");
     run_traces(&fixture.root, &mapping, 1).expect("traces");
-    run_fit(&fixture.root, INTERVAL_MINUTES, 0.0, 1).expect("fit");
-    set_positive_onset_for_log_plots(&fixture.root.join("analysis").join("Pos1").join("fit.csv"));
+    run_fit(&fixture.root, INTERVAL_MINUTES, 1).expect("fit");
     run_plot_fit(&fixture.root, &mapping, INTERVAL_MINUTES, None).expect("plot-fit");
 
     let scatter = fit_scatter_png(&fixture.root);
@@ -436,11 +636,7 @@ fn plot_fit_writes_expression_rate_vs_onset_time_png() {
         "mrna_lifetime.png",
     ] {
         let path = fixture.root.join("results").join(name);
-        assert!(
-            path.is_file(),
-            "expected cross-sample boxplot {}",
-            path.display()
-        );
+        assert_nonempty_png(&path, "cross-sample fit plot");
         assert!(
             !sample_results_dir(&fixture.root).join(name).exists(),
             "must not write {name} under results/<sample>/"
@@ -456,8 +652,7 @@ fn plot_services_write_png_not_xlsx() {
     let mapping = build_sample_mapping(&assay).expect("mapping");
     run_traces(&fixture.root, &mapping, 1).expect("traces");
     run_auc(&fixture.root, INTERVAL_MINUTES).expect("auc");
-    run_fit(&fixture.root, INTERVAL_MINUTES, 0.0, 1).expect("fit");
-    set_positive_onset_for_log_plots(&fixture.root.join("analysis").join("Pos1").join("fit.csv"));
+    run_fit(&fixture.root, INTERVAL_MINUTES, 1).expect("fit");
     run_plot_traces(&fixture.root, &mapping, INTERVAL_MINUTES, None).expect("plot-traces");
     run_plot_auc(&fixture.root, &mapping).expect("plot-auc");
     run_plot_fit(&fixture.root, &mapping, INTERVAL_MINUTES, None).expect("plot-fit");
@@ -660,40 +855,6 @@ fn fit_lifetime_scatter_png(workspace: &Path) -> PathBuf {
     sample_results_dir(workspace).join(FIT_LIFETIME_SCATTER_PNG)
 }
 
-/// The synthetic kinetic has onset fixed at 0 (`max_onset_minutes = 0`). Log-log
-/// joint plots drop non-positive points, so rewrite onset to a positive value
-/// after the analysis CSV comparison so plot-fit can write the onset scatter.
-fn set_positive_onset_for_log_plots(fit_csv: &Path) {
-    let contents = fs::read_to_string(fit_csv).expect("read fit.csv");
-    let mut reader = ReaderBuilder::new()
-        .has_headers(true)
-        .from_reader(contents.as_bytes());
-    let headers = reader.headers().expect("headers").clone();
-    let onset_index = headers
-        .iter()
-        .position(|header| header == "onset_time")
-        .expect("onset_time column");
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    for record in reader.records() {
-        let record = record.expect("record");
-        let mut row: Vec<String> = record.iter().map(str::to_string).collect();
-        if onset_index < row.len() {
-            let value: f64 = row[onset_index].parse().unwrap_or(0.0);
-            if value <= 0.0 {
-                row[onset_index] = INTERVAL_MINUTES.to_string();
-            }
-        }
-        rows.push(row);
-    }
-    let mut out = headers.iter().collect::<Vec<_>>().join(",");
-    out.push('\n');
-    for row in rows {
-        out.push_str(&row.join(","));
-        out.push('\n');
-    }
-    fs::write(fit_csv, out).expect("write fit.csv");
-}
-
 fn assert_csv_headers(csv: &str, expected: &[&str], label: &str) {
     let header_line = csv
         .lines()
@@ -857,22 +1018,7 @@ fn center_mask() -> Vec<bool> {
 }
 
 fn synthetic_frame(frame_index: u32) -> Vec<f64> {
-    let foreground = {
-        let frame_indices: Vec<f64> = (0..4).map(f64::from).collect();
-        let kinetic_truth = FitResult {
-            baseline_intensity: 10.0,
-            protein_degradation_rate: 0.1,
-            mrna_degradation_rate: 0.5,
-            onset_time: 0.0,
-            expression_amplitude: 100.0,
-        };
-        let corrected = support::transfection_reference::synthetic_kinetic_trace(
-            &frame_indices,
-            INTERVAL_MINUTES,
-            kinetic_truth,
-        );
-        (corrected[frame_index as usize] / 4.0 + 10.0) as u8
-    };
+    let foreground = foreground_pixel(frame_index);
     let mut frame = vec![10.0; 16];
     for y in 1..3 {
         for x in 1..3 {

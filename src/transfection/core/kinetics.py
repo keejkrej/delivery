@@ -30,6 +30,11 @@ def degradation_rate_per_minute(half_life_minutes_value: float) -> float:
     return LN2 / half_life_minutes_value
 
 
+def protein_degradation_rate_per_minute(protein_lifetime: float) -> float:
+    """Recover β; a stored 0 means unmeasured and the fit assumes no decay."""
+    return 0.0 if protein_lifetime == 0 else degradation_rate_per_minute(protein_lifetime)
+
+
 def expression_amplitude_from_observables(
     expression_rate: float,
     mrna_lifetime: float,
@@ -37,7 +42,7 @@ def expression_amplitude_from_observables(
 ) -> float:
     """Recover m0·kTL/(δ−β) from stored paper observables."""
     mrna_degradation_rate = degradation_rate_per_minute(mrna_lifetime)
-    protein_degradation_rate = degradation_rate_per_minute(protein_lifetime)
+    protein_degradation_rate = protein_degradation_rate_per_minute(protein_lifetime)
     return expression_rate / (mrna_degradation_rate - protein_degradation_rate)
 
 

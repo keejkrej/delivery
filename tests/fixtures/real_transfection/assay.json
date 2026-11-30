@@ -4,7 +4,6 @@
   "interval": { "value": 10, "unit": "minute" },
   "samples": [{ "name": "Fixture ROIs", "positions": "1" }],
   "analysis": {
-    "maxOnsetMinutes": 240,
     "skipSegment": true,
     "channels": { "segmentation": 0, "signal": [1] }
   }

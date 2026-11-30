@@ -67,7 +67,7 @@ uv run transfection traces WORKSPACE [--assay PATH]
 uv run transfection plot-traces WORKSPACE|ANALYSIS_DIR [--interval M]
 uv run transfection auc WORKSPACE [--interval M]
 uv run transfection plot-auc WORKSPACE
-uv run transfection fit WORKSPACE [--interval M] [--max-onset-minutes M]
+uv run transfection fit WORKSPACE [--interval M]
 uv run transfection plot-fit WORKSPACE [--interval M]
 uv run transfection pipeline WORKSPACE [--force]   # needs roi/
 uv run transfection check-segment WORKSPACE   # manual mask QA only
@@ -87,10 +87,10 @@ Defaults:
 
 - `--assay` → `<workspace>/assay.json`
 - Every stage runs `lisca.migrations.migrate_workspace(workspace)` before reading the workspace `assay.json`, so older files (`samples[].slideChannel`, `channels.mask`) are rewritten on disk to the current shape. The Rust crate reads the current shape only.
-- `--interval` / `--max-onset-minutes` → from `assay.json` when omitted (`interval`, `analysis.maxOnsetMinutes`)
+- `--interval` → from `assay.json` when omitted (`interval`)
 - Segment skip / full-ROI Traces → `analysis.skipSegment` (replaces CLI `--full-frame`)
 - Parallel stages (segment / traces / auc / fit) always use `os.cpu_count()` workers; traces writes each CSV as soon as that position finishes
-- Analysis stages (`traces` / `auc` / `fit`) write `analysis/PosN/*.csv` from `roi/` + `assay.json` interval/channels/maxOnset. They do **not** require `samples[]`. Plot *services* (`run_plot_*`) require `samples[]` and write PNG only. Table packs (`traces.xlsx` / `auc.xlsx` / `fit.xlsx`) come from `publish_sample_traces_xlsx` / `publish_sample_tables_xlsx`; CLI `plot-*` and pipeline call those then plot.
+- Analysis stages (`traces` / `auc` / `fit`) write `analysis/PosN/*.csv` from `roi/` + `assay.json` interval/channels. They do **not** require `samples[]`. Plot *services* (`run_plot_*`) require `samples[]` and write PNG only. Table packs (`traces.xlsx` / `auc.xlsx` / `fit.xlsx`) come from `publish_sample_traces_xlsx` / `publish_sample_tables_xlsx`; CLI `plot-*` and pipeline call those then plot.
 
 ### ROI crop (not in this package)
 
@@ -169,7 +169,6 @@ Studio-compatible JSON object. Canonical Effect Schema: `@lisca/contracts` → `
 | `analysis.channels.segmentation` | int | **yes** | Default Segmentation channel (Otsu masks are computed from it) |
 | `analysis.channels.signal` | int[] | **yes** | Default intensity channel indices (non-empty; one Trace CSV per channel) |
 | `analysis.sampleChannels` | array | no | Per-sample `{sample, segmentation, signal}` overrides; `sample` must name a `samples[]` row, at most one row per sample |
-| `analysis.maxOnsetMinutes` | number | no | Fit **onset time** (\(t_0\)) search cap; default **`120`**; set `0` to fix onset at 0 |
 | `analysis.skipSegment` | boolean | no | When true, skip Otsu and use full-ROI p10 background Traces |
 
 ### Position strings
@@ -201,7 +200,6 @@ Comma-separated tokens. Ranges are **inclusive** on both ends (Studio semantics)
     }
   ],
   "analysis": {
-    "maxOnsetMinutes": 120,
     "skipSegment": false,
     "channels": { "segmentation": 0, "signal": [1] },
     "sampleChannels": [

@@ -45,6 +45,10 @@ immediately after `pos`.
 ## Fit observables
 
 Written fit columns are the Müller et al. 2024 paper observables plus
-`success`. `traces_fit` reconstructs β = ln(2)/`protein_lifetime`,
-δ = ln(2)/`mrna_lifetime`, and amplitude = `expression_rate` / (δ − β)
-in memory. Those internal coefficients are not table columns.
+`success`. The default fitter writes `protein_lifetime = 0` on successful
+fits to mean **not measured**. This is not a physical half-life.
+`traces_fit` uses β = 0 for this sentinel, or β = ln(2)/`protein_lifetime`
+for a positive legacy value. It reconstructs δ = ln(2)/`mrna_lifetime`
+and amplitude = `expression_rate` / (δ − β) in memory. Those internal
+coefficients are not table columns. Failed fits still leave numeric fit
+columns blank. See [kinetic fitting](fitting.md).

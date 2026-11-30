@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use mplot::prelude::{
-    AxesStyle, BarHStyle, BarStyle, BoxplotStyle, Color, GridPos, GridSpec, Marker, Scale,
-    ScatterStyle, TextStyle, TickFormat, TickLabelRotation,
+    AxesStyle, BarHStyle, BarStyle, BoxplotStyle, Color, GridPos, GridSpec, HorizontalAlignment,
+    Marker, Scale, ScatterStyle, TextStyle, TickFormat, TickLabelRotation,
 };
 
 use crate::array::{
-    degradation_rate_per_minute, expression_amplitude_from_observables, fitted_trace_value,
-    half_life_minutes, KineticFitCoeffs,
+    degradation_rate_per_minute, fitted_trace_value, half_life_minutes,
+    protein_degradation_rate_from_lifetime, KineticFitCoeffs,
 };
 use crate::csv_io::{column_index, parse_f64, read_csv};
 use crate::frame_time::frame_minutes;
@@ -34,6 +34,7 @@ const PROTEIN_LIFETIME_AXIS_LABEL: &str = "protein lifetime τ_EGFP (h)";
 const BASELINE_INTENSITY_AXIS_LABEL: &str = "baseline intensity";
 const ONSET_SCATTER_PNG: &str = "expression_rate_vs_onset_time.png";
 const LIFETIME_SCATTER_PNG: &str = "expression_rate_vs_mrna_lifetime.png";
+const NO_SUCCESSFUL_FITS: &str = "No successful fits";
 
 const PLOTTED_PARAMETERS: [(&str, &str, bool); 5] = [
     ("baseline_intensity", BASELINE_INTENSITY_AXIS_LABEL, false),
@@ -174,27 +175,17 @@ fn load_fit_from_headers(
             .or_else(|| protein_rate_on_disk.map(half_life_minutes));
         let mrna_lifetime =
             read_opt(row, "mrna_lifetime").or_else(|| mrna_rate_on_disk.map(half_life_minutes));
-        let protein_degradation_rate =
-            protein_rate_on_disk.or_else(|| protein_lifetime.map(degradation_rate_per_minute));
+        let protein_degradation_rate = protein_rate_on_disk
+            .or_else(|| protein_lifetime.map(protein_degradation_rate_from_lifetime));
         let mrna_degradation_rate =
             mrna_rate_on_disk.or_else(|| mrna_lifetime.map(degradation_rate_per_minute));
-        let expression_rate = read_opt(row, "expression_rate").or(
-            match (
-                amplitude_on_disk,
-                mrna_degradation_rate,
-                protein_degradation_rate,
-            ) {
-                (Some(amp), Some(mrna), Some(protein)) => Some(amp * (mrna - protein)),
-                _ => None,
-            },
-        );
+        let rate_difference = mrna_degradation_rate
+            .zip(protein_degradation_rate)
+            .map(|(mrna, protein)| mrna - protein);
+        let expression_rate = read_opt(row, "expression_rate")
+            .or_else(|| amplitude_on_disk.zip(rate_difference).map(|(a, d)| a * d));
         let expression_amplitude =
-            amplitude_on_disk.or(match (expression_rate, mrna_lifetime, protein_lifetime) {
-                (Some(rate), Some(mrna), Some(protein)) => {
-                    Some(expression_amplitude_from_observables(rate, mrna, protein))
-                }
-                _ => None,
-            });
+            amplitude_on_disk.or_else(|| expression_rate.zip(rate_difference).map(|(r, d)| r / d));
         parsed.push(FitPlotRow {
             sample,
             pos,
@@ -219,7 +210,9 @@ fn load_fit_from_headers(
 fn parameter_value(row: &FitPlotRow, parameter: &str) -> Option<f64> {
     match parameter {
         "baseline_intensity" => row.baseline_intensity,
-        "protein_lifetime" => row.protein_lifetime,
+        "protein_lifetime" => row
+            .protein_lifetime
+            .filter(|value| row.success && value.is_finite() && *value > 0.0),
         "mrna_lifetime" => row.mrna_lifetime,
         "onset_time" => row.onset_time,
         "expression_rate" => row.expression_rate,
@@ -250,6 +243,12 @@ fn write_fit_boxplot(
         grouped.entry(row.sample).or_default().push(value);
     }
     if grouped.is_empty() {
+        if !rows.iter().any(|row| row.success) {
+            return write_fit_placeholder(output_plot, NO_SUCCESSFUL_FITS);
+        }
+        if parameter == "protein_lifetime" {
+            return write_fit_placeholder(output_plot, "Protein lifetime not measured");
+        }
         return Err(format!(
             "No finite rows available to plot parameter {parameter:?}"
         ));
@@ -287,6 +286,29 @@ fn write_fit_boxplot(
         .build()
         .map_err(|error| error.to_string())?;
 
+    save_figure(&figure, output_plot, SAVE_PAD_SINGLE_INCHES)
+}
+
+fn write_fit_placeholder(output_plot: &Path, message: &str) -> Result<(), String> {
+    let figure = figure_builder_single()
+        .panel(GridPos::new(1, 1, 1), |p| {
+            p.text(
+                0.5,
+                0.5,
+                message,
+                TextStyle::new()
+                    .fontsize(17.0)
+                    .ha(HorizontalAlignment::Center),
+            )
+            .axes(
+                AxesStyle::new()
+                    .x_range(0.0, 1.0)
+                    .y_range(0.0, 1.0)
+                    .hide(true),
+            );
+        })
+        .build()
+        .map_err(|error| error.to_string())?;
     save_figure(&figure, output_plot, SAVE_PAD_SINGLE_INCHES)
 }
 
@@ -583,6 +605,13 @@ fn write_fitted_trace_plots(
         .filter(|row| row.success)
         .map(|row| ((row.pos, row.roi), row))
         .collect();
+    if fit_lookup.is_empty() {
+        write_fit_placeholder(output_plot, NO_SUCCESSFUL_FITS)?;
+        return write_fit_placeholder(
+            &companion_plot_path(output_plot, "shared_y"),
+            NO_SUCCESSFUL_FITS,
+        );
+    }
 
     let mut series: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
     let mut corrected_values = Vec::new();
@@ -685,35 +714,57 @@ fn save_fitted_trace_figure(
 
 impl FitPlotRow {
     fn kinetic_coeffs(&self) -> KineticFitCoeffs {
-        let protein_lifetime = self.protein_lifetime;
-        let mrna_lifetime = self.mrna_lifetime;
-        let protein_degradation_rate = self
-            .protein_degradation_rate
-            .or_else(|| protein_lifetime.map(degradation_rate_per_minute));
-        let mrna_degradation_rate = self
-            .mrna_degradation_rate
-            .or_else(|| mrna_lifetime.map(degradation_rate_per_minute));
-        let expression_amplitude = self.expression_amplitude.or_else(|| {
-            match (self.expression_rate, mrna_lifetime, protein_lifetime) {
-                (Some(rate), Some(mrna), Some(protein)) => {
-                    Some(expression_amplitude_from_observables(rate, mrna, protein))
-                }
-                _ => None,
-            }
-        });
         KineticFitCoeffs {
             baseline_intensity: self.baseline_intensity.unwrap_or(0.0),
-            protein_degradation_rate: protein_degradation_rate.unwrap_or(0.0),
-            mrna_degradation_rate: mrna_degradation_rate.unwrap_or(0.0),
+            protein_degradation_rate: self.protein_degradation_rate.unwrap_or(0.0),
+            mrna_degradation_rate: self.mrna_degradation_rate.unwrap_or(0.0),
             onset_time: self.onset_time.unwrap_or(0.0),
-            expression_amplitude: expression_amplitude.unwrap_or(0.0),
+            expression_amplitude: self.expression_amplitude.unwrap_or(0.0),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::pearson_r;
+    use super::{fitted_trace_value, load_fit_from_headers, parameter_value, pearson_r};
+
+    #[test]
+    fn plot_rows_reconstruct_unmeasured_and_legacy_protein_lifetimes() {
+        let headers = [
+            "roi",
+            "success",
+            "baseline_intensity",
+            "onset_time",
+            "expression_rate",
+            "mrna_lifetime",
+            "protein_lifetime",
+        ]
+        .map(str::to_owned);
+        let rows = [
+            ["1", "true", "3", "7", "2", "10", "0"],
+            ["2", "true", "3", "7", "2", "10", "20"],
+        ]
+        .map(|row| row.into_iter().map(str::to_owned).collect());
+        let parsed = load_fit_from_headers(&headers, &rows, 0).expect("fit rows");
+        let unmeasured = parsed[0].kinetic_coeffs();
+        let legacy = parsed[1].kinetic_coeffs();
+        assert_eq!(parameter_value(&parsed[0], "protein_lifetime"), None);
+        assert_eq!(parameter_value(&parsed[1], "protein_lifetime"), Some(20.0));
+        assert_eq!(unmeasured.protein_degradation_rate, 0.0);
+        assert_eq!(
+            legacy.protein_degradation_rate,
+            std::f64::consts::LN_2 / 20.0
+        );
+        assert_eq!(fitted_trace_value(7.0, &unmeasured), 3.0);
+        assert!(
+            (fitted_trace_value(17.0, &unmeasured) - (3.0 + 10.0 / std::f64::consts::LN_2)).abs()
+                < 1e-12
+        );
+        assert!(
+            (fitted_trace_value(27.0, &legacy) - (3.0 + 10.0 / std::f64::consts::LN_2)).abs()
+                < 1e-12
+        );
+    }
 
     #[test]
     fn pearson_r_perfect_positive() {

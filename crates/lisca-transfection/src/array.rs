@@ -209,7 +209,8 @@ pub fn trapezoidal_integral(times: &[f64], values: &[f64]) -> f64 {
 /// Eq. 3; **no** protein maturation). Used by the optimizer and by `traces_fit`
 /// reconstruction. Written CSV/XLSX store paper observables only
 /// (`onset_time`, `expression_rate`, lifetimes, `baseline_intensity`);
-/// recover `protein_degradation_rate` β = ln(2)/protein_lifetime,
+/// recover `protein_degradation_rate` β = ln(2)/protein_lifetime (or β = 0
+/// when protein_lifetime is the unmeasured sentinel `0`),
 /// `mrna_degradation_rate` δ = ln(2)/mrna_lifetime, and
 /// `expression_amplitude` = expression_rate / (δ − β) at plot time.
 ///
@@ -239,6 +240,15 @@ pub fn degradation_rate_per_minute(half_life_minutes_value: f64) -> f64 {
     std::f64::consts::LN_2 / half_life_minutes_value
 }
 
+/// Recover β from a measured protein half-life or the unmeasured sentinel `0`.
+pub fn protein_degradation_rate_from_lifetime(protein_lifetime: f64) -> f64 {
+    if protein_lifetime == 0.0 {
+        0.0
+    } else {
+        degradation_rate_per_minute(protein_lifetime)
+    }
+}
+
 /// Recover m0·kTL/(δ−β) from stored paper observables.
 pub fn expression_amplitude_from_observables(
     expression_rate: f64,
@@ -246,17 +256,24 @@ pub fn expression_amplitude_from_observables(
     protein_lifetime: f64,
 ) -> f64 {
     let mrna_degradation_rate = degradation_rate_per_minute(mrna_lifetime);
-    let protein_degradation_rate = degradation_rate_per_minute(protein_lifetime);
+    let protein_degradation_rate = protein_degradation_rate_from_lifetime(protein_lifetime);
     expression_rate / (mrna_degradation_rate - protein_degradation_rate)
 }
 
 /// Paper Eq. (4): AUC = (ln 2)^2 · m0 k_TL · τ_mRNA · τ_EGFP.
-/// Lifetimes must be half-lives. This is not the trace-integrated fluorescence AUC.
+/// Returns NaN unless both half-lives are measured, positive, and finite.
+/// This is not the trace-integrated fluorescence AUC.
 pub fn auc_from_fit_half_lives(
     expression_rate: f64,
     mrna_lifetime: f64,
     protein_lifetime: f64,
 ) -> f64 {
+    if [mrna_lifetime, protein_lifetime]
+        .iter()
+        .any(|lifetime| !lifetime.is_finite() || *lifetime <= 0.0)
+    {
+        return f64::NAN;
+    }
     std::f64::consts::LN_2.powi(2) * expression_rate * mrna_lifetime * protein_lifetime
 }
 
@@ -270,6 +287,9 @@ pub fn kinetic_basis_value(
         return 0.0;
     }
     let dt = time - onset_time;
+    if protein_degradation_rate == 0.0 {
+        return -(-mrna_degradation_rate * dt).exp_m1();
+    }
     (-protein_degradation_rate * dt).exp() - (-mrna_degradation_rate * dt).exp()
 }
 
@@ -469,6 +489,11 @@ mod tests {
         let expected =
             std::f64::consts::LN_2.powi(2) * expression_rate * mrna_lifetime * protein_lifetime;
         assert!((auc - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn theoretical_auc_is_not_measured_for_the_zero_protein_lifetime_sentinel() {
+        assert!(auc_from_fit_half_lives(2.0, 30.0, 0.0).is_nan());
     }
 
     #[test]

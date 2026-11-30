@@ -49,10 +49,12 @@ pub use array::{
 };
 pub use assay::{
     analysis_segmentation_channel, analysis_signal_channels, interval_minutes, load_assay,
-    load_assay_for_workspace, max_onset_minutes, resolve_assay_path, skip_segment, AssayJsonFile,
-    ASSAY_TYPE_TRANSFECTION, DEFAULT_INTERVAL_MINUTES, DEFAULT_MAX_ONSET_MINUTES,
+    load_assay_for_workspace, resolve_assay_path, skip_segment, AssayJsonFile,
+    ASSAY_TYPE_TRANSFECTION, DEFAULT_INTERVAL_MINUTES,
 };
 pub use auc::run_auc;
+#[cfg(feature = "legacy")]
+pub use fit::legacy;
 pub use fit::{default_fit_jobs, run_fit};
 pub use frame_time::frame_minutes;
 pub use pipeline::{run_pipeline, run_pipeline_with_mode, run_sync, run_sync_with_mode};

@@ -19,7 +19,6 @@ from transfection.services import auc, fit, plot_auc, plot_fit, plot_traces, seg
 class PipelineResult:
     workspace: Path
     interval_minutes: float
-    max_onset_minutes: float
     skip_segment: bool
     analysis_dir: Path
     results_dir: Path
@@ -36,7 +35,6 @@ def run_pipeline(
     workspace = workspace.resolve()
     config = load_assay_for_workspace(workspace, assay)
     interval = require_interval_minutes(config)
-    max_onset = config.max_onset_minutes
     skip_segment = config.skip_segment
 
     if not skip_segment:
@@ -56,7 +54,6 @@ def run_pipeline(
     fit.run_fit(
         workspace=workspace,
         interval=interval,
-        max_onset_minutes=max_onset,
     )
     mapping = require_samples(config)
     publish_sample_traces_xlsx(workspace, mapping)
@@ -71,7 +68,6 @@ def run_pipeline(
     return PipelineResult(
         workspace=workspace,
         interval_minutes=interval,
-        max_onset_minutes=max_onset,
         skip_segment=skip_segment,
         analysis_dir=workspace / ANALYSIS_DIRNAME,
         results_dir=workspace / RESULTS_DIRNAME,
@@ -81,7 +77,7 @@ def run_pipeline(
 def format_pipeline_done(result: PipelineResult) -> str:
     return (
         f"pipeline done workspace={result.workspace} "
-        f"interval={result.interval_minutes} max_onset_minutes={result.max_onset_minutes} "
+        f"interval={result.interval_minutes} "
         f"skip_segment={result.skip_segment}\n"
         f"  analysis: {result.analysis_dir}/\n"
         f"  results: {result.results_dir}/<sample>/"
