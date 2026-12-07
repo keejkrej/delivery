@@ -7,10 +7,13 @@ import math
 from pathlib import Path
 
 import pandas as pd
+import pytest
+from matplotlib.colors import to_rgba
 
 from transfection.services.fit import run_fit
 from transfection.services.plot_auc import run_plot_auc
 from transfection.services.plot_fit import run_plot_fit
+from transfection.services import plot_traces
 from transfection.services.plot_traces import run_plot_traces
 
 
@@ -99,7 +102,6 @@ def test_plot_fit_service_writes_png_not_xlsx(tmp_path: Path) -> None:
     assert not (sample / "fit.xlsx").exists()
     _assert_no_xlsx(workspace)
 
-
 def test_plot_fit_service_handles_all_rejected_traces(tmp_path: Path) -> None:
     workspace = _write_plot_workspace(tmp_path)
     [fit_csv] = run_fit(workspace=workspace, interval=10.0)
@@ -108,3 +110,36 @@ def test_plot_fit_service_handles_all_rejected_traces(tmp_path: Path) -> None:
     assert workspace / "results" / "condA" / "traces_fit.png" in written
     assert workspace / "results" / "onset_time.png" in written
     assert all(path.stat().st_size > 0 for path in written)
+
+
+def test_workspace_traces_use_assay_order_for_every_companion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _write_plot_workspace(tmp_path)
+    assay_path = workspace / "assay.json"
+    assay = json.loads(assay_path.read_text(encoding="utf-8"))
+    assay["samples"].insert(0, {"name": "no analysis yet", "positions": "2"})
+    assay_path.write_text(json.dumps(assay), encoding="utf-8")
+
+    saved = set()
+    save = plot_traces.save_sample_figure
+
+    def inspect_figure(fig, path: Path) -> None:
+        ax = fig.axes[0]
+        if "summary" in path.stem:
+            assert {line.get_label(): line.get_color().upper() for line in ax.lines} == {
+                "median": "#7E4B00",
+                "mean": "#007A64",
+            }
+            band = ax.collections[0]
+            assert band.get_facecolor()[0] == pytest.approx(to_rgba("#A86400", 0.24))
+        else:
+            assert ax.lines[0].get_color() == "#A86400"
+            assert ax.lines[0].get_alpha() == 0.35
+        saved.add(path.name)
+        save(fig, path)
+
+    monkeypatch.setattr(plot_traces, "save_sample_figure", inspect_figure)
+    written = run_plot_traces(metrics_dir=workspace, interval=10.0)
+    assert saved == {path.name for path in written}
+    assert "traces_summary_shared_y.png" in saved

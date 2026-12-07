@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from sys import float_info
 from typing import Any
 
 from lisca.migrations import migrate_workspace
@@ -42,6 +43,7 @@ class AssayConfig:
     signal_channels: tuple[int, ...]
     interval_minutes: float | None
     skip_segment: bool
+    max_mask_area: float | None = None
 
 
 def resolve_assay_path(workspace: Path, assay: Path | None = None) -> Path:
@@ -183,6 +185,14 @@ def _parse_assay(raw: dict[str, Any], *, path: Path) -> AssayConfig:
             raise ValueError(f"{path}: analysis.skipSegment must be a boolean")
         skip_segment = skip_raw
 
+    max_mask_area = analysis.get("maxMaskArea")
+    if max_mask_area is not None and (
+        isinstance(max_mask_area, bool)
+        or not isinstance(max_mask_area, (int, float))
+        or not 0 < max_mask_area <= float_info.max
+    ):
+        raise ValueError(f"{path}: analysis.maxMaskArea must be a positive finite number")
+
     return AssayConfig(
         path=path,
         assay_type=assay_type,
@@ -193,4 +203,5 @@ def _parse_assay(raw: dict[str, Any], *, path: Path) -> AssayConfig:
         signal_channels=signal_channels,
         interval_minutes=interval,
         skip_segment=skip_segment,
+        max_mask_area=max_mask_area,
     )

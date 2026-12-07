@@ -40,6 +40,7 @@ def run_pipeline(
     if not skip_segment:
         segment.run_segment(
             workspace=workspace,
+            assay=assay,
             mapping=config.mapping or None,
             variation_radius=variation_radius,
             gaussian_sigma=gaussian_sigma,
@@ -47,6 +48,7 @@ def run_pipeline(
         )
     traces.run_traces(
         workspace=workspace,
+        assay=assay,
         mapping=config.mapping or None,
         skip_segment=skip_segment,
     )
@@ -60,11 +62,12 @@ def run_pipeline(
     plot_traces.run_plot_traces(
         metrics_dir=workspace,
         interval=interval,
+        assay=assay,
     )
     publish_sample_tables_xlsx(workspace, mapping, "auc")
-    plot_auc.run_plot_auc(auc_csv=workspace)
+    plot_auc.run_plot_auc(auc_csv=workspace, assay=assay)
     publish_sample_tables_xlsx(workspace, mapping, "fit")
-    plot_fit.run_plot_fit(workspace, output=None, interval=interval, columns=None)
+    plot_fit.run_plot_fit(workspace, output=None, interval=interval, columns=None, assay=assay)
     return PipelineResult(
         workspace=workspace,
         interval_minutes=interval,

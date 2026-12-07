@@ -28,7 +28,7 @@ pub fn run_fit(
             "max_onset_minutes must be >= 0, got {max_onset_minutes}"
         ));
     }
-    let tasks = load_fit_tasks(workspace)?;
+    let (csvs, tasks) = load_fit_tasks(workspace)?;
     let first_pass = run_fit_tasks(&tasks, interval, jobs, |times, values| {
         fit_trace_points(times, values, None, max_onset_minutes)
     });
@@ -39,7 +39,7 @@ pub fn run_fit(
     } else {
         vec![None; tasks.len()]
     };
-    write_fit_results(workspace, &tasks, results)
+    write_fit_results(workspace, &csvs, &tasks, results)
 }
 
 fn fit_trace_points(

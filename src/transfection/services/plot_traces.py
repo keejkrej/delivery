@@ -21,9 +21,15 @@ from transfection.core import (
     parse_trace_path,
     require_samples,
     resolve_sample,
-    trace_color_alpha_from_fluor_name,
 )
 from transfection.core.frame_time import frame_minutes
+from transfection.core.plot_style import (
+    IQR_ALPHA,
+    TRACE_ALPHA,
+    median_color,
+    sample_color,
+    style_technical_axes,
+)
 from transfection.core.sample_pack import (
     concat_sample_traces,
     sample_pack_dir,
@@ -46,6 +52,7 @@ def write_sample_traces_plots(
     shared_ylim: tuple[float, float] | None = None,
     shared_summary_ylim: tuple[float, float] | None = None,
     shared_area_ylim: tuple[float, float] | None = None,
+    sample_index: int = 0,
 ) -> list[Path]:
     written = list(
         write_metric_plots(
@@ -58,6 +65,7 @@ def write_sample_traces_plots(
             include_summary=True,
             shared_ylim=shared_ylim,
             shared_summary_ylim=shared_summary_ylim,
+            sample_index=sample_index,
         )
     )
     if all("area" in df.columns for _, frames in sample_panels for _, df in frames):
@@ -71,6 +79,7 @@ def write_sample_traces_plots(
                 columns=columns,
                 include_summary=False,
                 shared_ylim=shared_area_ylim,
+                sample_index=sample_index,
             )
         )
     return written
@@ -113,6 +122,7 @@ def write_metric_plots(
     include_summary: bool = True,
     shared_ylim: tuple[float, float] | None = None,
     shared_summary_ylim: tuple[float, float] | None = None,
+    sample_index: int = 0,
 ) -> tuple[Path, ...]:
     """Write one-panel traces (or area), optional summary, and shared-y companions."""
     _ = columns
@@ -129,6 +139,7 @@ def write_metric_plots(
         y_label=y_label,
         interval=interval,
         ylim_fn=lambda i: panel_ylims[i],
+        sample_index=sample_index,
     )
     written: list[Path] = [output_plot]
     if shared_ylim is not None:
@@ -140,6 +151,7 @@ def write_metric_plots(
             y_label=y_label,
             interval=interval,
             ylim_fn=lambda _i: shared_ylim,
+            sample_index=sample_index,
         )
         written.append(shared_plot)
     if not include_summary:
@@ -151,6 +163,7 @@ def write_metric_plots(
         y_column=y_column,
         y_label=y_label,
         interval=interval,
+        sample_index=sample_index,
     )
     written.append(summary_plot)
     if shared_summary_ylim is not None:
@@ -162,6 +175,7 @@ def write_metric_plots(
             y_label=y_label,
             interval=interval,
             shared_ylim=shared_summary_ylim,
+            sample_index=sample_index,
         )
         written.append(summary_shared)
     return tuple(written)
@@ -175,6 +189,7 @@ def write_summary_metric_plots(
     y_label: str,
     interval: float,
     shared_ylim: tuple[float, float] | None = None,
+    sample_index: int = 0,
 ) -> Path:
     """Write a mean / median / IQR summary panel."""
     summaries = [
@@ -197,6 +212,7 @@ def write_summary_metric_plots(
         output_plot,
         y_label=y_label,
         ylim_fn=ylim_fn,
+        sample_index=sample_index,
     )
     return output_plot
 
@@ -346,6 +362,8 @@ def open_sample_figure() -> tuple[plt.Figure, plt.Axes]:
         figsize=plot_layout.FIGURE_SIZE_SINGLE_IN,
         layout="constrained",
     )
+    fig.set_facecolor("#F4F7FA")
+    style_technical_axes(ax)
     return fig, ax
 
 
@@ -366,6 +384,7 @@ def write_sample_panel(
     y_label: str,
     interval: float,
     ylim_fn: Callable[[int], tuple[float, float]],
+    sample_index: int = 0,
 ) -> None:
     if len(sample_panels) != 1:
         raise ValueError(
@@ -373,15 +392,13 @@ def write_sample_panel(
         )
     fig, ax = open_sample_figure()
     sample, frames = sample_panels[0]
-    trace_color, trace_alpha = trace_color_alpha_from_fluor_name(
-        trace_naming_haystack(sample, frames)
-    )
+    trace_color = sample_color(sample_index)
     trace_count = 0
     for _csv_path, df in frames:
         trace_groups = df.groupby(trace_group_columns(df), sort=True, dropna=False)
         for _, roi_df in trace_groups:
             t_minutes = frame_minutes(roi_df["t"].to_numpy(dtype=float), interval)
-            ax.plot(t_minutes, roi_df[y_column], color=trace_color, alpha=trace_alpha)
+            ax.plot(t_minutes, roi_df[y_column], color=trace_color, alpha=TRACE_ALPHA)
         trace_count += int(trace_groups.ngroups)
     ax.set_title(subplot_title(sample, trace_count))
     ax.set_xlabel("time (min)")
@@ -398,16 +415,15 @@ def write_summary_panel(
     *,
     y_label: str,
     ylim_fn: Callable[[int], tuple[float, float]],
+    sample_index: int = 0,
 ) -> None:
     if len(sample_panels) != 1:
         raise ValueError(
             f"per-sample plots must be one axes, got {len(sample_panels)} panels"
         )
     fig, ax = open_sample_figure()
-    (sample, frames), summary = sample_panels[0], summaries[0]
-    trace_color, _trace_alpha = trace_color_alpha_from_fluor_name(
-        trace_naming_haystack(sample, frames)
-    )
+    (sample, _frames), summary = sample_panels[0], summaries[0]
+    ink = sample_color(sample_index)
     if summary is None:
         ax.set_title(subplot_title(sample, 0))
         ax.set_xlabel("time (min)")
@@ -422,8 +438,8 @@ def write_summary_panel(
         t_minutes,
         q25,
         q75,
-        color=trace_color,
-        alpha=0.25,
+        color=ink,
+        alpha=IQR_ALPHA,
         linewidth=0,
         label="IQR",
         zorder=1,
@@ -431,20 +447,20 @@ def write_summary_panel(
     ax.plot(
         t_minutes,
         median,
-        color=trace_color,
+        color=median_color(ink),
         linestyle="-",
-        linewidth=1.8,
+        linewidth=2.4,
         label="median",
-        zorder=3,
+        zorder=2,
     )
     ax.plot(
         t_minutes,
         mean,
-        color=trace_color,
+        color=sample_color(sample_index + 2),
         linestyle="--",
-        linewidth=1.5,
+        linewidth=2.0,
         label="mean",
-        zorder=2,
+        zorder=3,
     )
     ax.set_title(subplot_title(sample, trace_count))
     ax.set_xlabel("time (min)")
@@ -465,16 +481,18 @@ def run_plot_traces(
     interval: float,
     output: Path | None = None,
     columns: int | None = None,
+    assay: Path | None = None,
 ) -> tuple[Path, ...]:
     if interval <= 0:
         raise ValueError(f"--interval must be > 0, got {interval}")
     workspace = infer_workspace_root(metrics_dir)
-    config = load_assay_for_workspace(workspace)
+    config = load_assay_for_workspace(workspace, assay)
     mapping = require_samples(config)
     _ = columns
     tables = concat_sample_traces(workspace, mapping)
     dirnames = sample_pack_dirnames(mapping)
     written: list[Path] = []
+    sample_indices = {sample: index for index, sample in enumerate(mapping)}
     jobs: list[tuple[str, pd.DataFrame, Path]] = []
     for sample, table in tables.items():
         dirname = dirnames.get(sample)
@@ -483,6 +501,13 @@ def run_plot_traces(
         dest = sample_pack_dir(workspace, dirname) / "traces.png"
         if output is not None and len(tables) == 1:
             dest = output.resolve()
+        if table.empty:
+            area = metric_output_path(dest, "area")
+            summary = summary_output_path(dest)
+            for path in (dest, area, summary):
+                path.unlink(missing_ok=True)
+                metric_shared_y_output_path(path).unlink(missing_ok=True)
+            continue
         jobs.append((sample, table, dest))
     shared_ylim = percentile_ylim(
         np.concatenate([panel_values(table, "corrected") for _, table, _ in jobs])
@@ -516,8 +541,9 @@ def run_plot_traces(
                 shared_ylim=shared_ylim,
                 shared_summary_ylim=shared_summary_ylim,
                 shared_area_ylim=shared_area_ylim,
+                sample_index=sample_indices[sample],
             )
         )
-    if not written:
+    if not tables:
         raise ValueError("no traces panels to plot")
     return tuple(written)

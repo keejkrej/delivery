@@ -69,7 +69,8 @@ def run_fit_with_jobs(
         if output_csv is not None:
             raise ValueError("fit writes analysis/PosN/fit.csv; pass results_workspace")
         raise ValueError("fit requires a workspace to write analysis/PosN/fit.csv")
-    return _write_position_fit_tables(fit_df, workspace=workspace)
+    positions = {parse_trace_path(path)[0] for path in resolved_csvs}
+    return _write_position_fit_tables(fit_df, workspace=workspace, positions=positions)
 
 
 def integrate_fit_csvs(
@@ -148,6 +149,8 @@ def compute_fit_table(
     *,
     interval: float,
 ) -> pd.DataFrame:
+    if not trace_csvs:
+        raise ValueError("No fit rows produced")
     tasks: list[tuple[int, int, dict[str, int], list[float], list[float], float]] = []
     for csv_path in trace_csvs:
         df = load_trace_csv(csv_path)
@@ -171,7 +174,7 @@ def compute_fit_table(
             )
 
     if not tasks:
-        raise ValueError("No fit rows produced")
+        return pd.DataFrame(columns=["pos", *OUTPUT_COLUMNS_WITH_CHANNEL])
 
     rows = _run_fit_tasks(tasks)
     result = pd.DataFrame(rows)
@@ -227,9 +230,13 @@ def _fit_trace_task(
     return row
 
 
-def _write_position_fit_tables(fit_df: pd.DataFrame, *, workspace: Path) -> list[Path]:
+def _write_position_fit_tables(
+    fit_df: pd.DataFrame, *, workspace: Path, positions: set[int]
+) -> list[Path]:
     written: list[Path] = []
-    for position, part in fit_df.groupby("pos", sort=True):
+    parts = dict(tuple(fit_df.groupby("pos")))
+    for position in sorted(positions):
+        part = parts.get(position, fit_df.iloc[:0])
         include_channel = part["channel"].nunique() > 1
         columns = OUTPUT_COLUMNS_WITH_CHANNEL if include_channel else OUTPUT_COLUMNS
         table = part.loc[:, [column for column in columns if column in part.columns]].copy()

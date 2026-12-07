@@ -22,14 +22,15 @@ pub fn run_fit(workspace: &Path, interval: f64, jobs: usize) -> Result<Vec<PathB
     if !interval.is_finite() || interval <= 0.0 {
         return Err(format!("interval must be > 0, got {interval}"));
     }
-    let tasks = load_fit_tasks(workspace)?;
+    let (csvs, tasks) = load_fit_tasks(workspace)?;
     let results = run_fit_tasks(&tasks, interval, jobs, region::fit_trace_points);
-    write_fit_results(workspace, &tasks, results)
+    write_fit_results(workspace, &csvs, &tasks, results)
 }
 
-fn load_fit_tasks(workspace: &Path) -> Result<Vec<FitTraceTask>, String> {
+fn load_fit_tasks(workspace: &Path) -> Result<(Vec<PathBuf>, Vec<FitTraceTask>), String> {
     let csvs = discover_trace_csvs(&analysis_dir(workspace))?;
-    build_fit_tasks(&csvs)
+    let tasks = build_fit_tasks(&csvs)?;
+    Ok((csvs, tasks))
 }
 
 fn run_fit_tasks(
@@ -57,6 +58,7 @@ fn run_fit_tasks(
 
 fn write_fit_results(
     workspace: &Path,
+    csvs: &[PathBuf],
     tasks: &[FitTraceTask],
     results: Vec<Option<KineticFitCoeffs>>,
 ) -> Result<Vec<PathBuf>, String> {
@@ -68,7 +70,7 @@ fn write_fit_results(
             None => failed_fit_row(task.pos, task.channel, task.roi),
         })
         .collect();
-    write_position_fit_tables(workspace, &rows)
+    write_position_fit_tables(workspace, csvs, &rows)
 }
 
 #[derive(Debug, Clone)]
@@ -120,8 +122,16 @@ fn failed_fit_row(pos: i64, channel: u32, roi: i64) -> FitCsvRow {
     }
 }
 
-fn write_position_fit_tables(workspace: &Path, rows: &[FitCsvRow]) -> Result<Vec<PathBuf>, String> {
+fn write_position_fit_tables(
+    workspace: &Path,
+    csvs: &[PathBuf],
+    rows: &[FitCsvRow],
+) -> Result<Vec<PathBuf>, String> {
     let mut grouped: BTreeMap<i64, Vec<&FitCsvRow>> = BTreeMap::new();
+    for path in csvs {
+        let (position, _) = crate::traces::parse_trace_path(path)?;
+        grouped.entry(i64::from(position)).or_default();
+    }
     for row in rows {
         grouped.entry(row.pos).or_default().push(row);
     }

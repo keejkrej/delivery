@@ -13,7 +13,7 @@ use crate::plot_stages::{run_plot_auc, run_plot_fit, run_plot_traces};
 use crate::sample::{build_sample_mapping, require_samples};
 use crate::sample_pack::{publish_sample_tables_xlsx, publish_sample_traces_xlsx};
 use crate::segment::{run_segment, SegmentOptions};
-use crate::traces_stage::{default_traces_jobs, run_traces_with_mode};
+use crate::traces_stage::{default_traces_jobs, run_traces_with_assay};
 
 /// Full pipeline driven by `assay.json` (`analysis.skipSegment` selects mode).
 pub fn run_pipeline(workspace: &Path, assay_json: &AssayJsonFile) -> Result<(), String> {
@@ -40,7 +40,7 @@ pub fn run_pipeline_with_mode(
             },
         )?;
     }
-    run_traces_with_mode(workspace, &mapping, jobs, full_frame)?;
+    run_traces_with_assay(workspace, &mapping, jobs, full_frame, Some(assay_json))?;
     run_auc(workspace, interval)?;
     run_fit(workspace, interval, default_fit_jobs())?;
     let samples = require_samples(&mapping)?;

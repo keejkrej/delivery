@@ -71,7 +71,8 @@ pub use segment::{
 pub use segment_onnx::{OnnxSegmentConfig, OnnxSegmenter};
 pub use traces::{parse_trace_path, resolve_sample};
 pub use traces_stage::{
-    default_traces_jobs, run_position_traces, run_traces, run_traces_with_mode,
+    default_traces_jobs, run_position_traces, run_traces, run_traces_with_assay,
+    run_traces_with_mode,
 };
 pub use workspace_layout::{
     ANALYSIS_DIRNAME, BBOX_DIRNAME, MASK_DIRNAME, RESULTS_DIRNAME, ROI_DIRNAME,

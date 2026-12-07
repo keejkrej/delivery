@@ -73,6 +73,8 @@ def compute_auc_table(
     *,
     interval: float,
 ) -> pd.DataFrame:
+    if not trace_csvs:
+        raise ValueError("No AUC rows produced")
     tasks: list[AucTraceTask] = []
     for csv_path in trace_csvs:
         df = load_trace_csv(csv_path)
@@ -99,16 +101,20 @@ def compute_auc_table(
             )
 
     if not tasks:
-        raise ValueError("No AUC rows produced")
+        return pd.DataFrame(columns=["pos", *ANALYSIS_COLUMNS_WITH_CHANNEL])
 
     result = pd.DataFrame(_run_auc_tasks(tasks))
     sort_columns = [column for column in ("pos", "channel", "roi") if column in result.columns]
     return result.sort_values(sort_columns).reset_index(drop=True)
 
 
-def _write_position_auc_tables(auc_df: pd.DataFrame, *, workspace: Path) -> list[Path]:
+def _write_position_auc_tables(
+    auc_df: pd.DataFrame, *, workspace: Path, positions: set[int]
+) -> list[Path]:
     written: list[Path] = []
-    for position, part in auc_df.groupby("pos", sort=True):
+    parts = dict(tuple(auc_df.groupby("pos")))
+    for position in sorted(positions):
+        part = parts.get(position, auc_df.iloc[:0])
         include_channel = part["channel"].nunique() > 1
         columns = ANALYSIS_COLUMNS_WITH_CHANNEL if include_channel else ANALYSIS_COLUMNS
         table = part.loc[:, [column for column in columns if column in part.columns]].reset_index(drop=True)
@@ -127,7 +133,8 @@ def run_auc(*, workspace: Path, interval: float, assay: Path | None = None) -> l
         raise ValueError(f"--interval must be > 0, got {interval}")
     trace_csvs = discover_trace_csvs(workspace_analysis_dir(workspace))
     auc_df = compute_auc_table(trace_csvs, interval=interval)
-    written = _write_position_auc_tables(auc_df, workspace=workspace)
+    positions = {parse_trace_path(path)[0] for path in trace_csvs}
+    written = _write_position_auc_tables(auc_df, workspace=workspace, positions=positions)
     if not written:
         raise ValueError("No AUC rows produced")
     return written

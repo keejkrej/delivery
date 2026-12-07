@@ -15,7 +15,7 @@ use lisca_transfection::assay::AssayJsonFile;
 use lisca_transfection::sample::build_sample_mapping;
 use lisca_transfection::{
     publish_sample_tables_xlsx, publish_sample_traces_xlsx, require_samples, run_auc, run_fit,
-    run_plot_auc, run_plot_fit, run_plot_traces, run_traces,
+    run_plot_auc, run_plot_fit, run_plot_traces, run_position_traces, run_traces,
 };
 use tempfile::tempdir;
 
@@ -113,6 +113,78 @@ fn traces_stage_matches_reference_metrics() {
             AUC_REL_TOL
         ));
     }
+}
+
+#[test]
+fn mask_area_cutoff_filters_whole_traces_before_auc_fit_and_plots() {
+    let temp = tempdir().unwrap();
+    let fixture = SyntheticWorkspace::build(temp.path());
+    fixture.add_roi(2, [0, 4, 4, 4, 5, 5, 5, 5, 16]); // Median 5, exactly the cutoff.
+    fixture.add_roi(3, [0, 10, 10, 10, 10, 10, 10, 10, 10]);
+    let frames = fixture.expected_trace_rows().len();
+    let root = &fixture.root;
+    let assay_path = root.join("assay.json");
+    let mut payload: serde_json::Value =
+        serde_json::from_slice(&fs::read(&assay_path).unwrap()).unwrap();
+    payload["analysis"]["maxMaskArea"] = 5.into();
+    fs::write(&assay_path, payload.to_string()).unwrap();
+    let mapping = build_sample_mapping(&read_assay_json(root)).unwrap();
+    let analysis = root.join("analysis/Pos1");
+    let results = root.join("results");
+    let trace_path = analysis.join("ch1.csv");
+
+    run_position_traces(root, &mapping, 1, false).unwrap();
+    let (_, rows) = read_results_csv(&trace_path);
+    assert_eq!(rows.len(), 2 * frames);
+    assert_eq!(rows[frames]["area"], "0");
+    assert_eq!(rows[2 * frames - 1]["area"], "16");
+    assert!(rows.iter().all(|row| row["roi"] != "3"));
+    run_auc(root, INTERVAL_MINUTES).unwrap();
+    run_fit(root, INTERVAL_MINUTES, 1).unwrap();
+    for kind in ["auc", "fit"] {
+        let (_, rows) = read_results_csv(&analysis.join(format!("{kind}.csv")));
+        assert_eq!(
+            rows.iter()
+                .map(|row| row["roi"].as_str())
+                .collect::<Vec<_>>(),
+            ["1", "2"]
+        );
+    }
+    run_plot_traces(root, &mapping, INTERVAL_MINUTES, None).unwrap();
+    run_plot_auc(root, &mapping).unwrap();
+    assert!(results.join("condA/traces_summary.png").is_file());
+    assert!(results.join("auc.png").is_file());
+
+    payload["analysis"]["maxMaskArea"] = 0.5.into();
+    fs::write(&assay_path, payload.to_string()).unwrap();
+    run_position_traces(root, &mapping, 1, false).unwrap();
+    run_auc(root, INTERVAL_MINUTES).unwrap();
+    run_fit(root, INTERVAL_MINUTES, 1).unwrap();
+    for name in ["ch1.csv", "auc.csv", "fit.csv"] {
+        assert!(read_results_csv(&analysis.join(name)).1.is_empty());
+    }
+    publish_sample_traces_xlsx(root, &mapping).unwrap();
+    publish_sample_tables_xlsx(root, &mapping, "auc").unwrap();
+    publish_sample_tables_xlsx(root, &mapping, "fit").unwrap();
+    run_plot_traces(root, &mapping, INTERVAL_MINUTES, None).unwrap();
+    run_plot_auc(root, &mapping).unwrap();
+    run_plot_fit(root, &mapping, INTERVAL_MINUTES, None).unwrap();
+    assert!(fs::read_dir(&results)
+        .unwrap()
+        .all(|entry| entry.unwrap().path().is_dir()));
+    assert!(fs::read_dir(results.join("condA")).unwrap().all(|entry| {
+        entry
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "xlsx")
+    }));
+
+    fs::remove_dir_all(root.join("mask")).unwrap();
+    run_position_traces(root, &mapping, 1, true).unwrap();
+    let (_, rows) = read_results_csv(&trace_path);
+    assert_eq!(rows.len(), 3 * frames);
+    assert!(rows.iter().all(|row| row["area"] == "16"));
 }
 
 #[test]

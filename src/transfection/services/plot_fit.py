@@ -18,7 +18,6 @@ from transfection.core import (
     infer_workspace_root,
     load_assay_for_workspace,
     require_samples,
-    trace_color_alpha_from_fluor_name,
     workspace_results_dir,
 )
 from transfection.core.frame_time import frame_minutes
@@ -34,6 +33,7 @@ from transfection.core.kinetics import (
     half_life_minutes,
     protein_degradation_rate_per_minute,
 )
+from transfection.core.plot_style import TRACE_ALPHA, sample_color, style_technical_axes
 from transfection.core.sample_pack import (
     concat_sample_tables,
     concat_sample_traces,
@@ -88,11 +88,12 @@ def run_plot_fit(
     output: Path | None,
     interval: float,
     columns: int | None,
+    assay: Path | None = None,
 ) -> list[Path]:
     if interval <= 0:
         raise ValueError(f"--interval must be > 0, got {interval}")
     workspace = infer_workspace_root(fit_csv)
-    config = load_assay_for_workspace(workspace)
+    config = load_assay_for_workspace(workspace, assay)
     mapping = require_samples(config)
     tables = concat_sample_tables(workspace, mapping, "fit")
     traces = concat_sample_traces(workspace, mapping)
@@ -110,6 +111,7 @@ def run_plot_fit(
         if corrected_arrays
         else None
     )
+    sample_indices = {sample: index for index, sample in enumerate(mapping)}
     for sample, table in tables.items():
         dirname = dirnames.get(sample)
         if dirname is None:
@@ -117,6 +119,15 @@ def run_plot_fit(
         dest_dir = sample_pack_dir(workspace, dirname)
         if output is not None and len(tables) == 1:
             dest_dir = output.resolve()
+        if table.empty:
+            for name in (
+                "traces_fit.png",
+                "traces_fit_shared_y.png",
+                ONSET_SCATTER_PNG,
+                LIFETIME_SCATTER_PNG,
+            ):
+                (dest_dir / name).unlink(missing_ok=True)
+            continue
         df = load_fit_table(table)
         loaded_tables.append(df)
         written_paths.extend(
@@ -126,6 +137,7 @@ def run_plot_fit(
                 interval=interval,
                 traces_df=traces.get(sample),
                 shared_ylim=shared_fit_ylim,
+                sample_index=sample_indices[sample],
             )
         )
         onset_scatter = dest_dir / ONSET_SCATTER_PNG
@@ -139,6 +151,7 @@ def run_plot_fit(
             empty_message="No successful finite positive fits available to plot expression rate vs onset time",
             missing_ok=True,
             x_as_hours=True,
+            sample_index=sample_indices[sample],
         ):
             written_paths.append(onset_scatter)
         lifetime_scatter = dest_dir / LIFETIME_SCATTER_PNG
@@ -152,13 +165,18 @@ def run_plot_fit(
             empty_message="No successful finite positive fits available to plot expression rate vs mRNA lifetime",
             missing_ok=True,
             x_as_hours=True,
+            sample_index=sample_indices[sample],
         ):
             written_paths.append(lifetime_scatter)
-    if loaded_tables:
-        combined = pd.concat(loaded_tables, ignore_index=True)
-        results_dir = workspace_results_dir(workspace)
-        for parameter, label, as_hours in PLOTTED_PARAMETERS:
-            output_plot = results_dir / f"{parameter}.png"
+    if not tables:
+        raise ValueError("no fit panels to plot")
+    combined = pd.concat(loaded_tables, ignore_index=True) if loaded_tables else None
+    results_dir = workspace_results_dir(workspace)
+    for parameter, label, as_hours in PLOTTED_PARAMETERS:
+        output_plot = results_dir / f"{parameter}.png"
+        if combined is None:
+            output_plot.unlink(missing_ok=True)
+        else:
             write_fit_boxplot(
                 combined,
                 parameter=parameter,
@@ -168,8 +186,6 @@ def run_plot_fit(
                 as_hours=as_hours,
             )
             written_paths.append(output_plot)
-    if not written_paths:
-        raise ValueError("no fit panels to plot")
     return written_paths
 
 
@@ -417,21 +433,19 @@ def positive_finite_xy(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.nda
     return x[mask], y[mask]
 
 
-def _show_all_spines(ax: plt.Axes, *, color: str = "black", linewidth: float = 0.8) -> None:
+def _show_all_spines(ax: plt.Axes, *, color: str = "#1B2A41", linewidth: float = 0.8) -> None:
     for side in ("top", "right", "bottom", "left"):
         ax.spines[side].set_visible(True)
         ax.spines[side].set_color(color)
         ax.spines[side].set_linewidth(linewidth)
 
 
-def _scatter_title_color(scatter_df: pd.DataFrame) -> tuple[str, str]:
+def _scatter_title(scatter_df: pd.DataFrame) -> str:
     if "sample" in scatter_df.columns and not scatter_df.empty:
         label = str(scatter_df["sample"].iloc[0])
     else:
         label = "sample"
-    title = plot_traces.subplot_title(label)
-    color, _trace_alpha = trace_color_alpha_from_fluor_name(label)
-    return title, color
+    return plot_traces.subplot_title(label)
 
 
 def make_log_joint_figure(
@@ -460,7 +474,8 @@ def make_log_joint_figure(
     ax.set_yscale("log")
     ax.set_xlim(x_low, x_high)
     ax.set_ylim(y_low, y_high)
-    ax.grid(False)
+    fig.set_facecolor("#F4F7FA")
+    style_technical_axes(ax)
     _show_all_spines(ax)
     ax.text(
         0.05,
@@ -487,7 +502,7 @@ def make_log_joint_figure(
     ax_top.tick_params(axis="x", labelbottom=False, bottom=False)
     ax_right.tick_params(axis="y", labelleft=False, left=False)
     for marginal_ax in (ax_top, ax_right):
-        marginal_ax.set_facecolor("white")
+        marginal_ax.set_facecolor("#FBFDFF")
         marginal_ax.grid(False)
         _show_all_spines(marginal_ax)
     return fig
@@ -520,6 +535,7 @@ def _write_kinetic_joint_scatter(
     empty_message: str,
     missing_ok: bool = False,
     x_as_hours: bool = False,
+    sample_index: int = 0,
 ) -> bool:
     scatter_df = successful_finite_fit_df(df, x_column, y_column)
     x, y = positive_finite_xy(
@@ -530,17 +546,17 @@ def _write_kinetic_joint_scatter(
         x = x / MINUTES_PER_HOUR
     if x.size == 0:
         if missing_ok:
+            output_plot.unlink(missing_ok=True)
             return False
         raise ValueError(empty_message)
-    title, color = _scatter_title_color(scatter_df)
     write_log_joint_scatter(
         x,
         y,
         output_plot,
         xlabel=xlabel,
         ylabel=ylabel,
-        color=color,
-        title=title,
+        color=sample_color(sample_index),
+        title=_scatter_title(scatter_df),
     )
     return True
 
@@ -631,6 +647,7 @@ def write_fitted_trace_plots(
     interval: float,
     traces_df: pd.DataFrame | None,
     shared_ylim: tuple[float, float] | None = None,
+    sample_index: int = 0,
 ) -> list[Path]:
     """Write one-panel `traces_fit.png` and optional `traces_fit_shared_y.png`."""
     if traces_df is None or traces_df.empty:
@@ -643,6 +660,7 @@ def write_fitted_trace_plots(
         output_plot,
         interval=interval,
         ylim=ylim,
+        sample_index=sample_index,
     )
     written = [output_plot]
     if shared_ylim is not None:
@@ -653,6 +671,7 @@ def write_fitted_trace_plots(
             shared_plot,
             interval=interval,
             ylim=shared_ylim,
+            sample_index=sample_index,
         )
         written.append(shared_plot)
     return written
@@ -665,8 +684,10 @@ def write_fitted_trace_panel(
     *,
     interval: float,
     ylim: tuple[float, float],
+    sample_index: int = 0,
 ) -> None:
-    fig, ax = plt.subplots(figsize=plot_layout.FIGURE_SIZE_SINGLE_IN)
+    fig, ax = plt.subplots(figsize=plot_layout.FIGURE_SIZE_SINGLE_IN, facecolor="#F4F7FA")
+    style_technical_axes(ax)
     if "sample" in traces_df.columns:
         sample = str(traces_df["sample"].dropna().iloc[0])
     elif "sample" in fit_df.columns:
@@ -681,10 +702,7 @@ def write_fitted_trace_panel(
         .set_index(lookup_cols, drop=False)
         .sort_index()
     )
-    frames = [(output_plot, traces_df)]
-    trace_color, trace_alpha = trace_color_alpha_from_fluor_name(
-        plot_traces.trace_naming_haystack(sample, frames)
-    )
+    trace_color = sample_color(sample_index)
     matched_traces = 0
     trace_groups = traces_df.groupby(plot_traces.trace_group_columns(traces_df), sort=True, dropna=False)
     for group_key, trace_df in trace_groups:
@@ -704,7 +722,7 @@ def write_fitted_trace_panel(
             fit_row = fit_row.iloc[0]
         times_minutes = frame_minutes(trace_df["t"].to_numpy(dtype=float), interval)
         predicted = fitted_trace_values(times_minutes, fit_row)
-        ax.plot(times_minutes, predicted, color=trace_color, alpha=trace_alpha)
+        ax.plot(times_minutes, predicted, color=trace_color, alpha=TRACE_ALPHA)
         matched_traces += 1
 
     if matched_traces == 0:

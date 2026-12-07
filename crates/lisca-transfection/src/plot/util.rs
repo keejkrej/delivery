@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use crate::array::percentile;
 use crate::sample::SampleMapping;
@@ -109,36 +108,6 @@ pub fn expand_degenerate_ylim(low: f64, high: f64) -> (f64, f64) {
 pub fn sample_subplot_title(sample: usize, trace_count: usize, mapping: &SampleMapping) -> String {
     let label = sample_label(sample, mapping);
     format!("{label} ({trace_count} traces)")
-}
-
-pub fn sample_trace_naming_haystack(
-    sample: usize,
-    paths: &[PathBuf],
-    mapping: &SampleMapping,
-) -> String {
-    let mut parts = vec![sample_label(sample, mapping)];
-    for path in paths {
-        if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
-            parts.push(name.to_string());
-        }
-    }
-    parts.join(" ")
-}
-
-pub fn trace_color_alpha(haystack: &str) -> (&'static str, f64) {
-    let lower = haystack.to_lowercase();
-    let color = if lower.contains("egfp") || lower.contains("gfp") {
-        "green"
-    } else if lower.contains("mcherry") {
-        "red"
-    } else if lower.contains("yfp") {
-        "yellow"
-    } else if lower.contains("bfp") {
-        "blue"
-    } else {
-        "gray"
-    };
-    (color, 0.1)
 }
 
 pub fn boxplot_tick_label(sample: usize, count: usize, labels: &BTreeMap<usize, String>) -> String {

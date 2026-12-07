@@ -11,7 +11,7 @@ use crate::workspace_layout::analysis_pos_dir;
 
 use super::metrics::{compute_full_frame_roi_metrics, compute_masked_roi_metrics, MetricRow};
 use super::segment::default_jobs;
-use crate::assay::{analysis_signal_channels, load_assay_for_workspace};
+use crate::assay::{analysis_signal_channels, load_assay, resolve_assay_path, AssayJsonFile};
 
 pub fn run_traces(workspace: &Path, mapping: &SampleMapping, jobs: usize) -> Result<(), String> {
     run_traces_with_mode(workspace, mapping, jobs, false)
@@ -38,10 +38,33 @@ pub fn run_traces_with_mode(
     jobs: usize,
     full_frame: bool,
 ) -> Result<(), String> {
+    let path = resolve_assay_path(workspace, None);
+    let assay = if path.exists() || mapping.is_empty() {
+        Some(load_assay(&path)?)
+    } else {
+        None
+    };
+    run_traces_with_assay(workspace, mapping, jobs, full_frame, assay.as_ref())
+}
+
+/// Use the supplied assay configuration, including when it was loaded from elsewhere.
+pub fn run_traces_with_assay(
+    workspace: &Path,
+    mapping: &SampleMapping,
+    jobs: usize,
+    full_frame: bool,
+    assay: Option<&AssayJsonFile>,
+) -> Result<(), String> {
+    let max_mask_area = assay
+        .and_then(|assay| assay.analysis.as_ref())
+        .and_then(|analysis| analysis.max_mask_area);
+    if max_mask_area.is_some_and(|area| !area.is_finite() || area <= 0.0) {
+        return Err("analysis.maxMaskArea must be a positive finite number".to_string());
+    }
+
     let tasks = if mapping.is_empty() {
-        let assay = load_assay_for_workspace(workspace, None)?;
         let positions = discover_roi_positions(workspace)?;
-        let signals = analysis_signal_channels(&assay)?;
+        let signals = analysis_signal_channels(assay.ok_or("missing assay.json")?)?;
         positions
             .into_iter()
             .flat_map(|position| {
@@ -105,6 +128,9 @@ pub fn run_traces_with_mode(
                     compute_masked_roi_metrics(workspace, &pos_dir, &index, signal_channel)?
                 };
                 rows.sort_by_key(|row| (row.pos, row.roi, row.t));
+                if let Some(max_area) = max_mask_area.filter(|_| !full_frame) {
+                    filter_mask_area(&mut rows, max_area);
+                }
                 let output =
                     analysis_pos_dir(workspace, position).join(format!("ch{signal_channel}.csv"));
                 write_metric_csv(&output, &rows)?;
@@ -133,6 +159,21 @@ pub fn run_traces_with_mode(
     }
 
     Ok(())
+}
+
+fn filter_mask_area(rows: &mut Vec<MetricRow>, max_area: f64) {
+    let mut excluded = std::collections::HashSet::new();
+    for roi_rows in rows.chunk_by(|left, right| left.roi == right.roi) {
+        let mut areas: Vec<u32> = roi_rows.iter().map(|row| row.area).collect();
+        areas.sort_unstable();
+        let lower_middle = areas[(areas.len() - 1) / 2];
+        let upper_middle = areas[areas.len() / 2];
+        let median = (f64::from(lower_middle) + f64::from(upper_middle)) / 2.0;
+        if median > max_area {
+            excluded.insert(roi_rows[0].roi);
+        }
+    }
+    rows.retain(|row| !excluded.contains(&row.roi));
 }
 
 fn write_metric_csv(path: &Path, rows: &[MetricRow]) -> Result<(), String> {

@@ -74,6 +74,13 @@ pub struct AssayAnalysisConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub skip_segment: Option<bool>,
+    /// Maximum median foreground mask area in pixels, when using segmentation.
+    #[serde(
+        rename = "maxMaskArea",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_mask_area: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
