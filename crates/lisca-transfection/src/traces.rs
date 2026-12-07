@@ -269,9 +269,6 @@ pub fn build_fit_tasks(csvs: &[PathBuf]) -> Result<Vec<FitTraceTask>, String> {
             });
         }
     }
-    if tasks.is_empty() {
-        return Err("No fit rows produced".to_string());
-    }
     Ok(tasks)
 }
 

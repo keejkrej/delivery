@@ -141,6 +141,7 @@ pub fn publish_sample_traces_xlsx(
         let sum_index = column_index(&headers, "sum").ok_or("missing sum")?;
         let corrected_index = column_index(&headers, "corrected").ok_or("missing corrected")?;
         let pos_index = column_index(&headers, "pos");
+        let sample_rows = frames.entry(sample).or_default();
         for row in rows {
             let pos = pos_index
                 .and_then(|index| parse_f64(&row[index]).map(|value| value as i64))
@@ -157,7 +158,7 @@ pub fn publish_sample_traces_xlsx(
                 row[sum_index].clone(),
                 row[corrected_index].clone(),
             ]);
-            frames.entry(sample).or_default().push(out);
+            sample_rows.push(out);
         }
     }
 
@@ -223,7 +224,8 @@ pub fn concat_kind_rows(
     }
 
     let mut grouped: BTreeMap<usize, Vec<Vec<String>>> = BTreeMap::new();
-    let mut out_headers: Option<Vec<String>> = None;
+    let mut out_headers = None;
+    let mut empty_headers = None;
     for csv_path in csvs {
         let parent = csv_path.parent().ok_or("auc/fit csv has no parent")?;
         let pos_name = parent
@@ -247,9 +249,13 @@ pub fn concat_kind_rows(
             prefixed.push("pos".to_string());
         }
         prefixed.extend(headers.iter().cloned());
-        if out_headers.is_none() {
-            out_headers = Some(prefixed.clone());
-        }
+        let header_slot = if rows.is_empty() {
+            &mut empty_headers
+        } else {
+            &mut out_headers
+        };
+        header_slot.get_or_insert(prefixed);
+        let sample_rows = grouped.entry(sample_index).or_default();
         let has_pos = headers.iter().any(|header| header == "pos");
         for row in rows {
             let mut out_row = vec![sample.clone()];
@@ -257,11 +263,12 @@ pub fn concat_kind_rows(
                 out_row.push(position.to_string());
             }
             out_row.extend(row);
-            grouped.entry(sample_index).or_default().push(out_row);
+            sample_rows.push(out_row);
         }
     }
-    let headers =
-        out_headers.ok_or_else(|| format!("No analysis {kind} rows matched samples[]"))?;
+    let headers = out_headers
+        .or(empty_headers)
+        .ok_or_else(|| format!("No analysis {kind} rows matched samples[]"))?;
     Ok((headers, grouped))
 }
 

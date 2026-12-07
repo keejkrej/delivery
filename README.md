@@ -61,6 +61,20 @@ Fit selects the rise and plateau before any sustained decline, estimates
 onset time between frames, and does not estimate protein lifetime.
 See [kinetic fitting](docs/fitting.md) for the model assumptions and synthetic benchmark.
 
+### Filter oversized masks
+
+Set `analysis.maxMaskArea` in `assay.json` to a positive number of foreground
+pixels, for example `"maxMaskArea": 250.5`. For each ROI, Traces takes the
+median mask area across all frames, including empty masks, and omits the
+entire ROI when its median exceeds the cutoff. The same mask is measured for
+every signal channel. Omit the field to keep every ROI.
+
+`analysis.skipSegment: true` bypasses the cutoff because whole-ROI area
+measures the crop size. The saved cutoff takes effect again with segmentation.
+After changing the cutoff, rerun Traces, AUC, fit, and plots, or run the
+pipeline. Positions with no remaining ROIs produce header-only CSVs. Samples
+with no remaining ROIs produce empty workbooks and are omitted from plots.
+
 ## Run (Rust)
 
 Requires **Rust 1.85+** (crate `rust-version`). Plotting via `mplot` needs

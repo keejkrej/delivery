@@ -28,6 +28,14 @@ use super::frame_time::frame_minutes;
 use super::sample::SampleMapping;
 use super::traces::TracePanel;
 
+pub(crate) fn remove_stale_plot(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("could not remove {}: {error}", path.display())),
+    }
+}
+
 /// Write individual-trace plot plus mean/median/IQR summary.
 ///
 /// Outputs (when primary is `traces.png`): `traces.png`, `traces_shared_y.png`,
@@ -45,6 +53,16 @@ pub(crate) fn write_metric_plots(
     shared_ylim: Option<(f64, f64)>,
     shared_summary_ylim: Option<(f64, f64)>,
 ) -> Result<(), String> {
+    if panels.iter().all(|panel| panel.traces.is_empty()) {
+        remove_stale_plot(output_plot)?;
+        remove_stale_plot(&companion_plot_path(output_plot, "shared_y"))?;
+        if include_summary {
+            let summary_plot = companion_plot_path(output_plot, "summary");
+            remove_stale_plot(&summary_plot)?;
+            remove_stale_plot(&companion_plot_path(&summary_plot, "shared_y"))?;
+        }
+        return Ok(());
+    }
     let panel_ylims: Vec<(f64, f64)> = panels
         .iter()
         .map(|panel| percentile_ylim(&panel.y_values))

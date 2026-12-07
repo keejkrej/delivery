@@ -58,6 +58,36 @@ impl SyntheticWorkspace {
             })
             .collect()
     }
+
+    pub fn add_roi(&self, roi: u32, mask_areas: [usize; TIME_COUNT as usize]) {
+        let roi_dir = self.root.join("roi").join(format!("Pos{POSITION}"));
+        let index_path = roi_dir.join("index.json");
+        let mut index: serde_json::Value =
+            serde_json::from_slice(&fs::read(&index_path).unwrap()).unwrap();
+        let mut entry = index["rois"][0].clone();
+        let file_name = format!("roi_{roi:03}.tif");
+        entry["roi"] = roi.into();
+        entry["bbox"]["roi"] = roi.into();
+        entry["fileName"] = file_name.as_str().into();
+        index["rois"].as_array_mut().unwrap().push(entry);
+        fs::write(index_path, index.to_string()).unwrap();
+        fs::copy(roi_dir.join("roi_001.tif"), roi_dir.join(&file_name)).unwrap();
+
+        let mask_path = self
+            .root
+            .join("mask")
+            .join(format!("Pos{POSITION}"))
+            .join(file_name);
+        let pages = mask_areas
+            .into_iter()
+            .map(|area| {
+                (0..WIDTH * HEIGHT)
+                    .map(|pixel| u8::from(pixel < area))
+                    .collect()
+            })
+            .collect();
+        write_u8_stack(&mask_path, pages);
+    }
 }
 
 fn write_assay_json(root: &Path) {

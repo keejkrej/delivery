@@ -15,7 +15,7 @@ pub fn run_auc(workspace: &Path, interval: f64) -> Result<Vec<PathBuf>, String> 
     }
     let csvs = discover_trace_csvs(&analysis_dir(workspace))?;
     let rows = compute_auc_table(&csvs, interval)?;
-    write_position_auc_tables(workspace, &rows)
+    write_position_auc_tables(workspace, &csvs, &rows)
 }
 
 #[derive(Debug, Clone)]
@@ -56,10 +56,6 @@ fn compute_auc_table(csvs: &[PathBuf], interval: f64) -> Result<Vec<AucRow>, Str
             });
         }
     }
-    if tasks.is_empty() {
-        return Err("No AUC rows produced".to_string());
-    }
-
     let mut rows = tasks
         .into_par_iter()
         .map(|task| {
@@ -78,8 +74,16 @@ fn compute_auc_table(csvs: &[PathBuf], interval: f64) -> Result<Vec<AucRow>, Str
     Ok(rows)
 }
 
-fn write_position_auc_tables(workspace: &Path, rows: &[AucRow]) -> Result<Vec<PathBuf>, String> {
+fn write_position_auc_tables(
+    workspace: &Path,
+    csvs: &[PathBuf],
+    rows: &[AucRow],
+) -> Result<Vec<PathBuf>, String> {
     let mut grouped: BTreeMap<i64, Vec<&AucRow>> = BTreeMap::new();
+    for path in csvs {
+        let (position, _) = parse_trace_path(path)?;
+        grouped.entry(i64::from(position)).or_default();
+    }
     for row in rows {
         grouped.entry(row.pos).or_default().push(row);
     }

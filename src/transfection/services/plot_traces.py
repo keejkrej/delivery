@@ -465,11 +465,12 @@ def run_plot_traces(
     interval: float,
     output: Path | None = None,
     columns: int | None = None,
+    assay: Path | None = None,
 ) -> tuple[Path, ...]:
     if interval <= 0:
         raise ValueError(f"--interval must be > 0, got {interval}")
     workspace = infer_workspace_root(metrics_dir)
-    config = load_assay_for_workspace(workspace)
+    config = load_assay_for_workspace(workspace, assay)
     mapping = require_samples(config)
     _ = columns
     tables = concat_sample_traces(workspace, mapping)
@@ -483,6 +484,13 @@ def run_plot_traces(
         dest = sample_pack_dir(workspace, dirname) / "traces.png"
         if output is not None and len(tables) == 1:
             dest = output.resolve()
+        if table.empty:
+            area = metric_output_path(dest, "area")
+            summary = summary_output_path(dest)
+            for path in (dest, area, summary):
+                path.unlink(missing_ok=True)
+                metric_shared_y_output_path(path).unlink(missing_ok=True)
+            continue
         jobs.append((sample, table, dest))
     shared_ylim = percentile_ylim(
         np.concatenate([panel_values(table, "corrected") for _, table, _ in jobs])
@@ -518,6 +526,6 @@ def run_plot_traces(
                 shared_area_ylim=shared_area_ylim,
             )
         )
-    if not written:
+    if not tables:
         raise ValueError("no traces panels to plot")
     return tuple(written)

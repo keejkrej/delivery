@@ -6,7 +6,7 @@ use mplot::prelude::{AxesStyle, BoxplotStyle, GridPos, TickFormat, TickLabelRota
 use crate::csv_io::parse_f64;
 use crate::plot::{
     boxplot_tick_label, boxplot_x_axis_label, figure_builder_single, percentile_ylim,
-    sample_labels, save_figure, SAVE_PAD_SINGLE_INCHES,
+    remove_stale_plot, sample_labels, save_figure, SAVE_PAD_SINGLE_INCHES,
 };
 use crate::sample::{require_samples, SampleMapping};
 use crate::sample_pack::concat_kind_rows;
@@ -16,6 +16,10 @@ pub fn run_plot_auc(workspace: &Path, mapping: &SampleMapping) -> Result<(), Str
     let samples = require_samples(mapping)?;
     let labels = sample_labels(samples);
     let (headers, grouped) = concat_kind_rows(workspace, samples, "auc")?;
+    let dest = results_dir(workspace).join("auc.png");
+    if grouped.values().all(Vec::is_empty) {
+        return remove_stale_plot(&dest);
+    }
     let auc_index = headers
         .iter()
         .position(|header| header == "auc")
@@ -33,6 +37,7 @@ pub fn run_plot_auc(workspace: &Path, mapping: &SampleMapping) -> Result<(), Str
         }
     }
     if grouped_values_map.is_empty() {
+        remove_stale_plot(&dest)?;
         return Err("No positive AUC values available for plotting".to_string());
     }
     let samples: Vec<usize> = grouped_values_map.keys().copied().collect();
@@ -40,12 +45,7 @@ pub fn run_plot_auc(workspace: &Path, mapping: &SampleMapping) -> Result<(), Str
         .iter()
         .map(|sample| grouped_values_map.get(sample).cloned().unwrap_or_default())
         .collect();
-    write_auc_boxplot(
-        &results_dir(workspace).join("auc.png"),
-        &samples,
-        &grouped_values,
-        &labels,
-    )
+    write_auc_boxplot(&dest, &samples, &grouped_values, &labels)
 }
 
 fn write_auc_boxplot(

@@ -54,6 +54,7 @@ def write_auc_boxplot(
     """Box per ``sample`` (first-seen order, i.e. assay order when concatenated)."""
     positive_df = df.loc[df["auc"] > 0].copy()
     if positive_df.empty:
+        output_plot.unlink(missing_ok=True)
         raise ValueError("No positive AUC values available for plotting")
 
     if "sample" in positive_df.columns:
@@ -98,18 +99,19 @@ def format_written_auc_plot_message(output_plot: Path) -> str:
     return format_written_auc_plot_messages([output_plot])[0]
 
 
-def run_plot_auc(*, auc_csv: Path, output: Path | None = None) -> tuple[Path, ...]:
+def run_plot_auc(
+    *, auc_csv: Path, output: Path | None = None, assay: Path | None = None
+) -> tuple[Path, ...]:
     workspace = infer_workspace_root(auc_csv)
-    config = load_assay_for_workspace(workspace)
+    config = load_assay_for_workspace(workspace, assay)
     mapping = require_samples(config)
     tables = concat_sample_tables(workspace, mapping, "auc")
-    written: list[Path] = []
-    frames = [load_auc_frame(table, source=auc_csv) for table in tables.values()]
-    if frames:
-        combined = pd.concat(frames, ignore_index=True)
-        dest = default_output_plot_path(workspace / "results" / "auc.xlsx", output)
-        write_auc_boxplot(combined, dest, log_scale=False)
-        written.append(dest)
-    if not written:
+    if not tables:
         raise ValueError("no AUC panels to plot")
-    return tuple(written)
+    dest = default_output_plot_path(workspace / "results" / "auc.xlsx", output)
+    frames = [load_auc_frame(table, source=auc_csv) for table in tables.values() if not table.empty]
+    if not frames:
+        dest.unlink(missing_ok=True)
+        return ()
+    write_auc_boxplot(pd.concat(frames, ignore_index=True), dest, log_scale=False)
+    return (dest,)

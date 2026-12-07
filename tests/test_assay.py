@@ -137,6 +137,7 @@ def test_load_assay_json(tmp_path: Path) -> None:
     assert config.name == "fixture"
     assert config.interval_minutes == 10.0
     assert config.skip_segment is False
+    assert config.max_mask_area is None
     assert config.segmentation_channel == 0
     assert config.mapping["condA"].signal_channels == [1]
     assert require_interval_minutes(config) == 10.0
@@ -150,6 +151,7 @@ def test_skip_segment_from_analysis(tmp_path: Path) -> None:
             _minimal_assay(
                 analysis={
                     "skipSegment": True,
+                    "maxMaskArea": 4.5,
                     "channels": {"segmentation": 0, "signal": [1]},
                 }
             )
@@ -158,6 +160,17 @@ def test_skip_segment_from_analysis(tmp_path: Path) -> None:
     )
     config = load_assay(path)
     assert config.skip_segment is True
+    assert config.max_mask_area == 4.5
+
+
+@pytest.mark.parametrize("cutoff", [0, -0.5, True, "20", float("inf")])
+def test_invalid_mask_area_cutoff(tmp_path: Path, cutoff: object) -> None:
+    path = tmp_path / "assay.json"
+    payload = _minimal_assay()
+    payload["analysis"]["maxMaskArea"] = cutoff
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="analysis.maxMaskArea"):
+        load_assay(path)
 
 
 def test_default_interval_when_value_is_null(tmp_path: Path) -> None:

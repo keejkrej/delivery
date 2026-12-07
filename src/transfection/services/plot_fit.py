@@ -88,11 +88,12 @@ def run_plot_fit(
     output: Path | None,
     interval: float,
     columns: int | None,
+    assay: Path | None = None,
 ) -> list[Path]:
     if interval <= 0:
         raise ValueError(f"--interval must be > 0, got {interval}")
     workspace = infer_workspace_root(fit_csv)
-    config = load_assay_for_workspace(workspace)
+    config = load_assay_for_workspace(workspace, assay)
     mapping = require_samples(config)
     tables = concat_sample_tables(workspace, mapping, "fit")
     traces = concat_sample_traces(workspace, mapping)
@@ -117,6 +118,15 @@ def run_plot_fit(
         dest_dir = sample_pack_dir(workspace, dirname)
         if output is not None and len(tables) == 1:
             dest_dir = output.resolve()
+        if table.empty:
+            for name in (
+                "traces_fit.png",
+                "traces_fit_shared_y.png",
+                ONSET_SCATTER_PNG,
+                LIFETIME_SCATTER_PNG,
+            ):
+                (dest_dir / name).unlink(missing_ok=True)
+            continue
         df = load_fit_table(table)
         loaded_tables.append(df)
         written_paths.extend(
@@ -154,11 +164,15 @@ def run_plot_fit(
             x_as_hours=True,
         ):
             written_paths.append(lifetime_scatter)
-    if loaded_tables:
-        combined = pd.concat(loaded_tables, ignore_index=True)
-        results_dir = workspace_results_dir(workspace)
-        for parameter, label, as_hours in PLOTTED_PARAMETERS:
-            output_plot = results_dir / f"{parameter}.png"
+    if not tables:
+        raise ValueError("no fit panels to plot")
+    combined = pd.concat(loaded_tables, ignore_index=True) if loaded_tables else None
+    results_dir = workspace_results_dir(workspace)
+    for parameter, label, as_hours in PLOTTED_PARAMETERS:
+        output_plot = results_dir / f"{parameter}.png"
+        if combined is None:
+            output_plot.unlink(missing_ok=True)
+        else:
             write_fit_boxplot(
                 combined,
                 parameter=parameter,
@@ -168,8 +182,6 @@ def run_plot_fit(
                 as_hours=as_hours,
             )
             written_paths.append(output_plot)
-    if not written_paths:
-        raise ValueError("no fit panels to plot")
     return written_paths
 
 
@@ -530,6 +542,7 @@ def _write_kinetic_joint_scatter(
         x = x / MINUTES_PER_HOUR
     if x.size == 0:
         if missing_ok:
+            output_plot.unlink(missing_ok=True)
             return False
         raise ValueError(empty_message)
     title, color = _scatter_title_color(scatter_df)

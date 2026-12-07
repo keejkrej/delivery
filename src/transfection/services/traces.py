@@ -137,6 +137,7 @@ def run_traces_for_mapping(
     mapping: SampleMapping | None = None,
     signal_channels: list[int] | None = None,
     full_frame: bool = False,
+    max_mask_area: float | None = None,
     correction_quartile: float = DELIVERY_CORRECTION_QUARTILE,
     on_csv_written: CsvWrittenCallback | None = None,
 ) -> TracesRunResult:
@@ -181,6 +182,9 @@ def run_traces_for_mapping(
         if metrics_df is None:
             skipped_positions[sample].append(position)
             return
+        if not full_frame and max_mask_area is not None:
+            median_area = metrics_df.groupby("roi")["area"].transform("median")
+            metrics_df = metrics_df.loc[median_area <= max_mask_area]
         output_csv, row_count = _write_position_csv(
             workspace,
             position=position,
@@ -266,6 +270,7 @@ def run_traces(
         mapping=mapping,
         signal_channels=list(config.signal_channels),
         full_frame=skip_segment,
+        max_mask_area=config.max_mask_area,
         correction_quartile=correction_quartile,
         on_csv_written=on_csv_written,
     )

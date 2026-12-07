@@ -20,10 +20,11 @@ use std::time::Instant;
 use lisca_transfection::assay::AssayJsonFile;
 use lisca_transfection::sample::{load_mapping_for_workspace, resolve_assay_path};
 use lisca_transfection::{
-    default_fit_jobs, default_jobs, default_traces_jobs, interval_minutes,
-    publish_sample_tables_xlsx, publish_sample_traces_xlsx, require_samples, run_auc, run_fit,
-    run_plot_auc, run_plot_fit, run_plot_traces, run_segment, run_sync_with_mode,
-    run_traces_with_mode, skip_segment, SegmentBackend, SegmentOptions, ANALYSIS_DIRNAME,
+    build_sample_mapping, default_fit_jobs, default_jobs, default_traces_jobs, interval_minutes,
+    load_assay_for_workspace, publish_sample_tables_xlsx, publish_sample_traces_xlsx,
+    require_samples, run_auc, run_fit, run_plot_auc, run_plot_fit, run_plot_traces, run_segment,
+    run_sync_with_mode, run_traces_with_assay, skip_segment, SegmentBackend, SegmentOptions,
+    ANALYSIS_DIRNAME,
 };
 
 fn main() {
@@ -149,11 +150,10 @@ fn cmd_traces(args: &[String]) -> Result<(), String> {
     reject_removed_jobs_flag(args)?;
     let workspace = require_workspace(args)?;
     let assay = flag_path(args, "--assay");
-    let mapping = load_mapping_for_workspace(&workspace, assay.as_deref())?;
+    let config = load_assay_for_workspace(&workspace, assay.as_deref())?;
+    let mapping = build_sample_mapping(&config)?;
     let jobs = default_traces_jobs();
-    let full_frame = load_assay_json(&workspace)
-        .map(|assay| skip_segment(&assay))
-        .unwrap_or(false);
+    let full_frame = skip_segment(&config);
     eprintln!(
         "traces workspace={} assay={} jobs={} full_frame={full_frame}",
         workspace.display(),
@@ -161,7 +161,7 @@ fn cmd_traces(args: &[String]) -> Result<(), String> {
         jobs
     );
     timed("traces", || {
-        run_traces_with_mode(&workspace, &mapping, jobs, full_frame)
+        run_traces_with_assay(&workspace, &mapping, jobs, full_frame, Some(&config))
     })
 }
 
@@ -253,7 +253,7 @@ fn cmd_pipeline(args: &[String]) -> Result<(), String> {
     reject_removed_jobs_flag(args)?;
     reject_removed_onset_flag(args)?;
     let workspace = require_workspace(args)?;
-    let assay = load_assay_json(&workspace)?;
+    let assay = load_assay_for_workspace(&workspace, flag_path(args, "--assay").as_deref())?;
     let interval = interval_minutes(&assay)?;
     let full_frame = skip_segment(&assay);
     eprintln!(
