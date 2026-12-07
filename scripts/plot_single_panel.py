@@ -28,8 +28,8 @@ from transfection.core import (
     load_assay_for_workspace,
     load_trace_csv,
     require_samples,
-    trace_color_alpha_from_fluor_name,
 )
+from transfection.core.plot_style import TRACE_ALPHA, sample_color, style_technical_axes
 from transfection.core.sample_pack import concat_sample_tables, concat_sample_traces
 
 
@@ -49,16 +49,15 @@ def _write_single_panel_traces(
     interval: float,
     ylim: tuple[float, float],
 ) -> None:
-    fig, ax = plt.subplots(figsize=plot_layout.FIGURE_SIZE_IN)
+    fig, ax = plt.subplots(figsize=plot_layout.FIGURE_SIZE_IN, facecolor="#F4F7FA")
+    style_technical_axes(ax)
     trace_count = 0
-    trace_color, trace_alpha = trace_color_alpha_from_fluor_name(
-        plot_traces.trace_naming_haystack(sample, panels)
-    )
+    trace_color = sample_color(0)
     for _csv_path, df in panels:
         trace_groups = df.groupby(plot_traces.trace_group_columns(df), sort=True, dropna=False)
         for _, roi_df in trace_groups:
             t_minutes = frame_minutes(roi_df["t"].to_numpy(dtype=float), interval)
-            ax.plot(t_minutes, roi_df[y_column], color=trace_color, alpha=trace_alpha)
+            ax.plot(t_minutes, roi_df[y_column], color=trace_color, alpha=TRACE_ALPHA)
             trace_count += 1
 
     ax.set_title(plot_traces.subplot_title(sample, trace_count))

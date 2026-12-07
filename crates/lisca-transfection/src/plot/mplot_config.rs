@@ -1,7 +1,35 @@
 use std::path::Path;
 
-use mplot::prelude::{Figure, FigureBuilder, LineStyle, SaveOptions, Size};
+use mplot::prelude::{AxesStyle, Figure, FigureBuilder, GridStyle, LineStyle, SaveOptions, Size};
 use mplot::Color;
+
+// Keep these in sync with mplot's technical palette while the dependency pin
+// predates Theme::Technical and Color::TECHNICAL.
+const TECHNICAL_INKS: [&str; 8] = [
+    "#007C9A", "#A86400", "#BA3F2B", "#007A64", "#4056A6", "#64751D", "#9B426B", "#4D687C",
+];
+pub(crate) const TRACE_ALPHA: f64 = 0.35;
+pub(crate) const IQR_ALPHA: f64 = 0.24;
+
+pub(crate) fn sample_color(sample: usize) -> Color {
+    Color::hex(TECHNICAL_INKS[sample % TECHNICAL_INKS.len()])
+}
+
+pub(crate) fn median_color(ink: Color) -> Color {
+    // Darken the sample ink so the median and the IQR also have distinct legend keys.
+    let [red, green, blue] =
+        [ink.r, ink.g, ink.b].map(|channel| (u16::from(channel) * 3 / 4) as u8);
+    Color::rgb(red, green, blue)
+}
+
+pub(crate) fn technical_axes() -> AxesStyle {
+    AxesStyle::new().despine().grid_style(
+        GridStyle::new()
+            .color(Color::hex("#56718D"))
+            .alpha(0.20)
+            .width(0.6),
+    )
+}
 
 /// Single-panel charts (inches).
 /// Height is a bit taller than the transfection 4.5 in default so tilted
@@ -45,11 +73,8 @@ pub fn figure_builder_joint() -> FigureBuilder {
         .constrained_layout(true)
 }
 
-pub fn trace_line_style(color_name: &str, alpha: f64) -> LineStyle {
-    LineStyle::new()
-        .color(Color::hex(color_name))
-        .alpha(alpha)
-        .width(1.5) // matplotlib lines.linewidth default / transfection traces
+pub fn trace_line_style(color: Color, alpha: f64) -> LineStyle {
+    LineStyle::new().color(color).alpha(alpha).width(1.5) // matplotlib lines.linewidth default / transfection traces
 }
 
 /// Outer figure pad for single-panel charts (`SaveOptions::pad_inches`).

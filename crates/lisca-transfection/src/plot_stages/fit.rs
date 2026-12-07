@@ -15,9 +15,9 @@ use crate::frame_time::frame_minutes;
 use crate::plot::remove_stale_plot;
 use crate::plot::{
     boxplot_tick_label, boxplot_x_axis_label, companion_plot_path, figure_builder_joint,
-    figure_builder_single, log_joint_limits, percentile_ylim, quartile_axis_upper, sample_labels,
-    sample_subplot_title, sample_trace_naming_haystack, save_figure, trace_color_alpha,
-    trace_line_style, JOINT_HIST_BINS, SAVE_PAD_SINGLE_INCHES,
+    figure_builder_single, log_joint_limits, percentile_ylim, quartile_axis_upper, sample_color,
+    sample_labels, sample_subplot_title, save_figure, technical_axes, trace_line_style,
+    JOINT_HIST_BINS, SAVE_PAD_SINGLE_INCHES, TRACE_ALPHA,
 };
 use crate::sample::{require_samples, SampleMapping};
 use crate::sample_pack::{concat_kind_rows, sample_pack_dir, sample_pack_dirnames};
@@ -286,7 +286,7 @@ fn write_fit_boxplot(
 
     let figure = figure_builder_single()
         .panel(GridPos::new(1, 1, 1), move |p| {
-            let mut axes = AxesStyle::new()
+            let mut axes = technical_axes()
                 .x_label(x_label)
                 .y_label(ylabel)
                 .x_tick_labels(&ticks, &tick_labels)
@@ -486,8 +486,7 @@ fn write_kinetic_joint_scatter(
         .get(&sample)
         .cloned()
         .unwrap_or_else(|| format!("sample {sample}"));
-    let (color_name, _alpha) = trace_color_alpha(&name);
-    let color = Color::hex(color_name);
+    let color = sample_color(sample);
     write_log_joint_scatter(xs, ys, output_plot, xlabel, ylabel, name, color)?;
     Ok(true)
 }
@@ -550,6 +549,7 @@ fn write_log_joint_scatter(
                         .y_range(0.0, x_count_max)
                         // Shared with the scatter: no x labels or marks.
                         // Count ticks stay on y, as in matplotlib `tick_params`.
+                        // TODO: Use TickFormat::Integer when the mplot pin exposes it.
                         .x_tick_labels(&[x_low], &[""])
                         .hide_x_ticks(true),
                 );
@@ -565,7 +565,8 @@ fn write_log_joint_scatter(
                 p.scatter(&xs, &ys, scatter_marker_style(color));
                 p.text(text_x, text_y, annotation, TextStyle::new().fontsize(17.0));
                 p.axes(
-                    AxesStyle::new()
+                    technical_axes()
+                        .spines_visible(true, true, true, true)
                         .x_label(xlabel)
                         .y_label(ylabel)
                         .x_scale(Scale::Log)
@@ -599,6 +600,7 @@ fn write_log_joint_scatter(
                     .x_range(0.0, y_count_max)
                     // Shared with the scatter: no y labels or marks.
                     // Count ticks stay on x.
+                    // TODO: Use TickFormat::Integer when the mplot pin exposes it.
                     .y_tick_labels(&[y_low], &[""])
                     .hide_y_ticks(true),
             );
@@ -634,7 +636,6 @@ fn write_fitted_trace_plots(
     let mut max_t = 0.0f64;
     let mut matched_traces = 0usize;
     let mut sample = fit_rows.first().map(|row| row.sample).unwrap_or(0);
-    let mut paths: Vec<PathBuf> = Vec::new();
 
     for csv_path in trace_csvs {
         let (headers, data_rows) = read_csv(csv_path)?;
@@ -643,7 +644,6 @@ fn write_fitted_trace_plots(
         }
         let (position, _channel) = parse_trace_path(csv_path)?;
         let groups = group_trace_rows(&headers, &data_rows, "corrected")?;
-        paths.push(csv_path.clone());
 
         for (roi, mut trace) in groups {
             corrected_values.extend(trace.iter().map(|(_, value)| *value));
@@ -672,14 +672,13 @@ fn write_fitted_trace_plots(
     }
 
     let local_ylim = percentile_ylim(&corrected_values);
-    let (color, alpha) = trace_color_alpha(&sample_trace_naming_haystack(sample, &paths, mapping));
+    let color = sample_color(sample);
     let title = sample_subplot_title(sample, matched_traces, mapping);
     save_fitted_trace_figure(
         &series,
         output_plot,
         title.clone(),
         color,
-        alpha,
         local_ylim,
         max_t,
     )?;
@@ -689,7 +688,6 @@ fn write_fitted_trace_plots(
             &companion_plot_path(output_plot, "shared_y"),
             title,
             color,
-            alpha,
             shared,
             max_t,
         )?;
@@ -701,8 +699,7 @@ fn save_fitted_trace_figure(
     series: &[(Vec<f64>, Vec<f64>)],
     output_plot: &Path,
     title: String,
-    color: &str,
-    alpha: f64,
+    color: Color,
     ylim: (f64, f64),
     max_t: f64,
 ) -> Result<(), String> {
@@ -711,10 +708,10 @@ fn save_fitted_trace_figure(
     let figure = figure_builder_single()
         .panel(GridPos::new(1, 1, 1), move |p| {
             for (x, y) in &series {
-                p.line(x, y, trace_line_style(color, alpha));
+                p.line(x, y, trace_line_style(color, TRACE_ALPHA));
             }
             p.axes(
-                AxesStyle::new()
+                technical_axes()
                     .title(title)
                     .x_label("time (min)")
                     .y_label("intensity")

@@ -75,6 +75,14 @@ After changing the cutoff, rerun Traces, AUC, fit, and plots, or run the
 pipeline. Positions with no remaining ROIs produce header-only CSVs. Samples
 with no remaining ROIs produce empty workbooks and are omitted from plots.
 
+Samples take a technical ink from the zero-based `assay.json` sample order.
+The cycle wraps after eight samples. In order, the inks are `#007C9A`,
+`#A86400`, `#BA3F2B`, `#007A64`, `#4056A6`, `#64751D`, `#9B426B`,
+and `#4D687C`. Individual traces use 35% opacity. The summary uses a 24%
+IQR band in the sample ink, an opaque solid median in a darker shade, and
+an opaque dashed mean in the ink two positions ahead in the cycle.
+
+
 ## Run (Rust)
 
 Requires **Rust 1.85+** (crate `rust-version`). Plotting via `mplot` needs

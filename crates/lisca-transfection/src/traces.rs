@@ -12,7 +12,6 @@ use super::workspace_layout::analysis_dir;
 pub(crate) struct TracePanel {
     /// Index of the Sample in assay order (one panel per Sample, not per CSV).
     pub sample: usize,
-    pub paths: Vec<PathBuf>,
     pub traces: Vec<Vec<(f64, f64)>>,
     pub y_values: Vec<f64>,
 }
@@ -188,7 +187,6 @@ pub(crate) fn load_trace_panel(path: &Path, y_column: &str) -> Result<TracePanel
         .collect();
     Ok(TracePanel {
         sample: 0,
-        paths: vec![path.to_path_buf()],
         traces,
         y_values,
     })
@@ -208,11 +206,9 @@ pub(crate) fn load_trace_panels_by_sample(
         let panel = load_trace_panel(path, y_column)?;
         let entry = grouped.entry(sample).or_insert_with(|| TracePanel {
             sample,
-            paths: Vec::new(),
             traces: Vec::new(),
             y_values: Vec::new(),
         });
-        entry.paths.extend(panel.paths);
         entry.traces.extend(panel.traces);
         entry.y_values.extend(panel.y_values);
     }

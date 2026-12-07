@@ -3,7 +3,10 @@
 mod mplot_config;
 mod util;
 
-// Public API surface for assay plot modules (and external crates).
+use mplot_config::{median_color, IQR_ALPHA};
+pub(crate) use mplot_config::{sample_color, technical_axes, TRACE_ALPHA};
+
+// Plot builder re-exports used across assay plot modules.
 #[allow(unused_imports)]
 pub use mplot_config::{
     figure_builder_joint, figure_builder_single, save_figure, trace_line_style, FIGURE_DPI,
@@ -13,15 +16,13 @@ pub use mplot_config::{
 pub use util::{
     boxplot_tick_label, boxplot_x_axis_label, expand_degenerate_ylim, log_joint_limits,
     percentile_ylim, percentile_ylim_with, quartile_axis_upper, sample_labels,
-    sample_subplot_title, sample_trace_naming_haystack, trace_color_alpha, DEFAULT_PLOT_COLUMNS,
-    JOINT_HIST_BINS,
+    sample_subplot_title, DEFAULT_PLOT_COLUMNS, JOINT_HIST_BINS,
 };
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use mplot::prelude::{AxesStyle, FillBetweenStyle, GridPos, LegendStyle, LineDash, TickFormat};
-use mplot::Color;
+use mplot::prelude::{FillBetweenStyle, GridPos, LegendStyle, LineDash, TickFormat};
 
 use super::array::quantile;
 use super::frame_time::frame_minutes;
@@ -243,11 +244,7 @@ fn write_sample_panel(
                 .fold(0.0_f64, f64::max)
         })
         .fold(0.0_f64, f64::max);
-    let (color, alpha) = trace_color_alpha(&sample_trace_naming_haystack(
-        panel.sample,
-        &panel.paths,
-        mapping,
-    ));
+    let color = sample_color(panel.sample);
     let title = sample_subplot_title(panel.sample, panel.traces.len(), mapping);
     let traces = panel.traces.clone();
     let y_label = y_label.to_string();
@@ -260,9 +257,9 @@ fn write_sample_panel(
                 let labels: Vec<f64> = trace.iter().map(|(time, _)| *time).collect();
                 let x = frame_minutes(&labels, interval);
                 let y: Vec<f64> = trace.iter().map(|(_, value)| *value).collect();
-                axes.line(&x, &y, trace_line_style(color, alpha));
+                axes.line(&x, &y, trace_line_style(color, TRACE_ALPHA));
             }
-            let mut style = AxesStyle::new()
+            let mut style = technical_axes()
                 .title(title)
                 .x_label("time (min)")
                 .y_label(y_label)
@@ -289,11 +286,8 @@ fn write_summary_panel(
     require_single_panel(panels)?;
     let panel = &panels[0];
     let (y_low, y_high) = ylim_for_panel(0);
-    let (color, _alpha) = trace_color_alpha(&sample_trace_naming_haystack(
-        panel.sample,
-        &panel.paths,
-        mapping,
-    ));
+    let color = sample_color(panel.sample);
+    let mean_color = sample_color(panel.sample + 2);
     let y_label = y_label.to_string();
     let y_scientific = y_label.contains("intensity");
     let summary = summaries.first().and_then(|value| value.as_ref()).cloned();
@@ -311,23 +305,23 @@ fn write_summary_panel(
                     &summary.q25,
                     &summary.q75,
                     FillBetweenStyle::new()
-                        .color(Color::hex(color))
-                        .alpha(0.25)
+                        .color(color)
+                        .alpha(IQR_ALPHA)
                         .label("IQR"),
                 );
                 p.line(
                     &summary.t_minutes,
                     &summary.median,
-                    trace_line_style(color, 1.0)
-                        .width(1.8)
+                    trace_line_style(median_color(color), 1.0)
+                        .width(2.4)
                         .dash(LineDash::Solid)
                         .label("median"),
                 );
                 p.line(
                     &summary.t_minutes,
                     &summary.mean,
-                    trace_line_style(color, 1.0)
-                        .width(1.5)
+                    trace_line_style(mean_color, 1.0)
+                        .width(2.0)
                         .dash(LineDash::Dashed)
                         .label("mean"),
                 );
@@ -341,7 +335,7 @@ fn write_summary_panel(
                 1.0
             };
 
-            let mut axes = AxesStyle::new()
+            let mut axes = technical_axes()
                 .title(title)
                 .x_label("time (min)")
                 .y_label(y_label)
@@ -358,4 +352,43 @@ fn write_summary_panel(
         .build()
         .map_err(|error| error.to_string())?;
     save_figure(&figure, output_plot, SAVE_PAD_SINGLE_INCHES)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_uses_sample_ink_and_distinct_statistics() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("summary.svg");
+        let panel = TracePanel {
+            sample: 1,
+            traces: vec![
+                vec![(0.0, 1.0), (1.0, 2.0)],
+                vec![(0.0, 2.0), (1.0, 4.0)],
+                vec![(0.0, 6.0), (1.0, 8.0)],
+            ],
+            y_values: vec![],
+        };
+        let summary = sample_summary_curves(&panel.traces, 10.0);
+        write_summary_panel(
+            &[panel],
+            &[summary],
+            &path,
+            "intensity",
+            &SampleMapping::default(),
+            |_| (0.0, 10.0),
+        )
+        .unwrap();
+
+        let svg = std::fs::read_to_string(path).unwrap();
+        // Assay sample 1 is amber even in a single-panel figure.
+        assert!(svg
+            .lines()
+            .any(|line| { line.contains("fill=\"#A86400\"") && line.contains("opacity=\"0.239") }));
+        assert!(svg.contains("stroke=\"#7E4B00\"")); // dark amber median
+        assert!(svg.contains("stroke=\"#007A64\"")); // teal mean
+        assert_eq!(sample_color(9), sample_color(1));
+    }
 }
