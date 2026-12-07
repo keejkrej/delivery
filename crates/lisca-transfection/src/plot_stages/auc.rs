@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use mplot::prelude::{BoxplotStyle, GridPos, TickFormat, TickLabelRotation};
+use mplot::prelude::{AxesStyle, BoxplotStyle, GridPos, TickFormat, TickLabelRotation};
 
 use crate::csv_io::parse_f64;
 use crate::plot::{
     boxplot_tick_label, boxplot_x_axis_label, figure_builder_single, percentile_ylim,
-    remove_stale_plot, sample_labels, save_figure, technical_axes, SAVE_PAD_SINGLE_INCHES,
+    remove_stale_plot, sample_labels, save_figure, SAVE_PAD_SINGLE_INCHES,
 };
 use crate::sample::{require_samples, SampleMapping};
 use crate::sample_pack::concat_kind_rows;
@@ -66,7 +66,8 @@ fn write_auc_boxplot(
             let all_values: Vec<f64> = grouped_values.iter().flatten().copied().collect();
             let (y_low, y_high) = percentile_ylim(&all_values);
             p.boxplot(grouped_values, BoxplotStyle::new()).axes(
-                technical_axes()
+                AxesStyle::new()
+                    .despine()
                     .x_label(boxplot_x_axis_label())
                     .y_label("AUC")
                     .x_tick_labels(&ticks, &tick_labels)

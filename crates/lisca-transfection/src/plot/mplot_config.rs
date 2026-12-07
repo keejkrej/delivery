@@ -1,18 +1,13 @@
 use std::path::Path;
 
-use mplot::prelude::{AxesStyle, Figure, FigureBuilder, GridStyle, LineStyle, SaveOptions, Size};
-use mplot::Color;
+use mplot::prelude::{Figure, FigureBuilder, LineStyle, SaveOptions, Size};
+use mplot::{Color, Theme};
 
-// Keep these in sync with mplot's technical palette while the dependency pin
-// predates Theme::Technical and Color::TECHNICAL.
-const TECHNICAL_INKS: [&str; 8] = [
-    "#007C9A", "#A86400", "#BA3F2B", "#007A64", "#4056A6", "#64751D", "#9B426B", "#4D687C",
-];
 pub(crate) const TRACE_ALPHA: f64 = 0.35;
 pub(crate) const IQR_ALPHA: f64 = 0.24;
 
 pub(crate) fn sample_color(sample: usize) -> Color {
-    Color::hex(TECHNICAL_INKS[sample % TECHNICAL_INKS.len()])
+    Color::TECHNICAL[sample % Color::TECHNICAL.len()]
 }
 
 pub(crate) fn median_color(ink: Color) -> Color {
@@ -20,15 +15,6 @@ pub(crate) fn median_color(ink: Color) -> Color {
     let [red, green, blue] =
         [ink.r, ink.g, ink.b].map(|channel| (u16::from(channel) * 3 / 4) as u8);
     Color::rgb(red, green, blue)
-}
-
-pub(crate) fn technical_axes() -> AxesStyle {
-    AxesStyle::new().despine().grid_style(
-        GridStyle::new()
-            .color(Color::hex("#56718D"))
-            .alpha(0.20)
-            .width(0.6),
-    )
 }
 
 /// Single-panel charts (inches).
@@ -48,6 +34,7 @@ pub const TICK_FONTSIZE: f64 = 17.0;
 /// One axes (traces, summary, area, scatter, AUC / fit parameter boxplots).
 pub fn figure_builder_single() -> FigureBuilder {
     Figure::builder()
+        .theme(Theme::Technical)
         .size(Size::inches(
             FIGURE_SINGLE_WIDTH_IN,
             FIGURE_SINGLE_HEIGHT_IN,
@@ -65,6 +52,7 @@ pub const FIGURE_JOINT_HEIGHT_IN: f64 = 6.5;
 
 pub fn figure_builder_joint() -> FigureBuilder {
     Figure::builder()
+        .theme(Theme::Technical)
         .size(Size::inches(FIGURE_JOINT_WIDTH_IN, FIGURE_JOINT_HEIGHT_IN))
         .label_fontsize(LABEL_FONTSIZE)
         .tick_fontsize(TICK_FONTSIZE)

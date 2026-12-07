@@ -976,7 +976,6 @@ dependencies = [
 [[package]]
 name = "mplot"
 version = "1.0.0"
-source = "git+https://github.com/keejkrej/mplot-rs?rev=8a596cdcb0f45eb1d48252b5c36c5d68ebfc2842#8a596cdcb0f45eb1d48252b5c36c5d68ebfc2842"
 dependencies = [
  "num-traits",
  "plotters",

@@ -16,8 +16,8 @@ use crate::plot::remove_stale_plot;
 use crate::plot::{
     boxplot_tick_label, boxplot_x_axis_label, companion_plot_path, figure_builder_joint,
     figure_builder_single, log_joint_limits, percentile_ylim, quartile_axis_upper, sample_color,
-    sample_labels, sample_subplot_title, save_figure, technical_axes, trace_line_style,
-    JOINT_HIST_BINS, SAVE_PAD_SINGLE_INCHES, TRACE_ALPHA,
+    sample_labels, sample_subplot_title, save_figure, trace_line_style, JOINT_HIST_BINS,
+    SAVE_PAD_SINGLE_INCHES, TRACE_ALPHA,
 };
 use crate::sample::{require_samples, SampleMapping};
 use crate::sample_pack::{concat_kind_rows, sample_pack_dir, sample_pack_dirnames};
@@ -286,7 +286,8 @@ fn write_fit_boxplot(
 
     let figure = figure_builder_single()
         .panel(GridPos::new(1, 1, 1), move |p| {
-            let mut axes = technical_axes()
+            let mut axes = AxesStyle::new()
+                .despine()
                 .x_label(x_label)
                 .y_label(ylabel)
                 .x_tick_labels(&ticks, &tick_labels)
@@ -565,8 +566,7 @@ fn write_log_joint_scatter(
                 p.scatter(&xs, &ys, scatter_marker_style(color));
                 p.text(text_x, text_y, annotation, TextStyle::new().fontsize(17.0));
                 p.axes(
-                    technical_axes()
-                        .spines_visible(true, true, true, true)
+                    AxesStyle::new()
                         .x_label(xlabel)
                         .y_label(ylabel)
                         .x_scale(Scale::Log)
@@ -711,7 +711,8 @@ fn save_fitted_trace_figure(
                 p.line(x, y, trace_line_style(color, TRACE_ALPHA));
             }
             p.axes(
-                technical_axes()
+                AxesStyle::new()
+                    .despine()
                     .title(title)
                     .x_label("time (min)")
                     .y_label("intensity")

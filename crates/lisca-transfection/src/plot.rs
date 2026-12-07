@@ -4,7 +4,7 @@ mod mplot_config;
 mod util;
 
 use mplot_config::{median_color, IQR_ALPHA};
-pub(crate) use mplot_config::{sample_color, technical_axes, TRACE_ALPHA};
+pub(crate) use mplot_config::{sample_color, TRACE_ALPHA};
 
 // Plot builder re-exports used across assay plot modules.
 #[allow(unused_imports)]
@@ -22,7 +22,7 @@ pub use util::{
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use mplot::prelude::{FillBetweenStyle, GridPos, LegendStyle, LineDash, TickFormat};
+use mplot::prelude::{AxesStyle, FillBetweenStyle, GridPos, LegendStyle, LineDash, TickFormat};
 
 use super::array::quantile;
 use super::frame_time::frame_minutes;
@@ -259,7 +259,8 @@ fn write_sample_panel(
                 let y: Vec<f64> = trace.iter().map(|(_, value)| *value).collect();
                 axes.line(&x, &y, trace_line_style(color, TRACE_ALPHA));
             }
-            let mut style = technical_axes()
+            let mut style = AxesStyle::new()
+                .despine()
                 .title(title)
                 .x_label("time (min)")
                 .y_label(y_label)
@@ -335,7 +336,8 @@ fn write_summary_panel(
                 1.0
             };
 
-            let mut axes = technical_axes()
+            let mut axes = AxesStyle::new()
+                .despine()
                 .title(title)
                 .x_label("time (min)")
                 .y_label(y_label)
@@ -383,6 +385,9 @@ mod tests {
         .unwrap();
 
         let svg = std::fs::read_to_string(path).unwrap();
+        assert!(svg.contains("fill=\"#F4F7FA\""));
+        assert!(svg.contains("fill=\"#FBFDFF\""));
+        assert!(svg.contains("stroke=\"#56718D\""));
         // Assay sample 1 is amber even in a single-panel figure.
         assert!(svg
             .lines()
