@@ -14,9 +14,9 @@ pub use mplot_config::{
 };
 #[allow(unused_imports)] // re-exported public API for assay modules / bins
 pub use util::{
-    boxplot_tick_label, boxplot_x_axis_label, expand_degenerate_ylim, log_joint_limits,
-    percentile_ylim, percentile_ylim_with, quartile_axis_upper, sample_labels,
-    sample_subplot_title, DEFAULT_PLOT_COLUMNS, JOINT_HIST_BINS,
+    boxplot_tick_label, boxplot_x_axis_label, boxplot_ylim, expand_degenerate_ylim,
+    full_range_ylim, log_joint_limits, marginal_count_ticks, percentile_ylim, percentile_ylim_with,
+    sample_labels, sample_subplot_title, DEFAULT_PLOT_COLUMNS, JOINT_HIST_BINS,
 };
 
 use std::collections::BTreeMap;
@@ -66,7 +66,7 @@ pub(crate) fn write_metric_plots(
     }
     let panel_ylims: Vec<(f64, f64)> = panels
         .iter()
-        .map(|panel| percentile_ylim(&panel.y_values))
+        .map(|panel| full_range_ylim(&panel.y_values))
         .collect();
     write_sample_panel(panels, output_plot, y_label, interval, mapping, |index| {
         panel_ylims.get(index).copied().unwrap_or((0.0, 1.0))

@@ -14,10 +14,10 @@ use crate::csv_io::{column_index, parse_f64, read_csv};
 use crate::frame_time::frame_minutes;
 use crate::plot::remove_stale_plot;
 use crate::plot::{
-    boxplot_tick_label, boxplot_x_axis_label, companion_plot_path, figure_builder_joint,
-    figure_builder_single, log_joint_limits, percentile_ylim, quartile_axis_upper, sample_color,
-    sample_labels, sample_subplot_title, save_figure, trace_line_style, JOINT_HIST_BINS,
-    SAVE_PAD_SINGLE_INCHES, TRACE_ALPHA,
+    boxplot_tick_label, boxplot_x_axis_label, boxplot_ylim, companion_plot_path,
+    figure_builder_joint, figure_builder_single, full_range_ylim, log_joint_limits,
+    marginal_count_ticks, percentile_ylim, sample_color, sample_labels, sample_subplot_title,
+    save_figure, trace_line_style, JOINT_HIST_BINS, SAVE_PAD_SINGLE_INCHES, TRACE_ALPHA,
 };
 use crate::sample::{require_samples, SampleMapping};
 use crate::sample_pack::{concat_kind_rows, sample_pack_dir, sample_pack_dirnames};
@@ -280,7 +280,7 @@ fn write_fit_boxplot(
         .enumerate()
         .map(|(index, sample)| boxplot_tick_label(*sample, grouped_values[index].len(), labels))
         .collect();
-    let y_upper = quartile_axis_upper(&grouped_values);
+    let (y_low, y_high) = boxplot_ylim(&grouped_values);
     let x_label = boxplot_x_axis_label().to_string();
     let ylabel = ylabel.to_string();
 
@@ -295,7 +295,7 @@ fn write_fit_boxplot(
             if log_scale {
                 axes = axes.y_scale(Scale::Log);
             } else {
-                axes = axes.y_range(0.0, y_upper);
+                axes = axes.y_range(y_low, y_high);
             }
             p.boxplot(&grouped_values, BoxplotStyle::new()).axes(axes);
         })
@@ -505,15 +505,14 @@ fn write_log_joint_scatter(
     let (y_low, y_high) = log_joint_limits(&ys);
     let annotation = pearson_annotation(pearson_r(&xs, &ys), xs.len());
     let text_x = log_lerp(x_low, x_high, 0.05);
-    let text_y = log_lerp(y_low, y_high, 0.92);
     let x_edges = logspace_edges(x_low, x_high, JOINT_HIST_BINS);
     let y_edges = logspace_edges(y_low, y_high, JOINT_HIST_BINS);
     let x_counts = histogram_counts(&xs, &x_edges);
     let y_counts = histogram_counts(&ys, &y_edges);
     let x_count_peak = x_counts.iter().copied().fold(0.0_f64, f64::max);
     let y_count_peak = y_counts.iter().copied().fold(0.0_f64, f64::max);
-    let x_count_max = (x_count_peak * 1.05).max(1.0);
-    let y_count_max = (y_count_peak * 1.05).max(1.0);
+    let (x_count_max, top_y_ticks, top_y_labels) = marginal_count_ticks(x_count_peak, 3);
+    let (y_count_max, right_x_ticks, right_x_labels) = marginal_count_ticks(y_count_peak, 2);
     let xlabel = xlabel.to_string();
     let ylabel = ylabel.to_string();
     // Three rows of ten for the marginal, matching matplotlib's attached hist
@@ -548,9 +547,9 @@ fn write_log_joint_scatter(
                         .x_scale(Scale::Log)
                         .x_range(x_low, x_high)
                         .y_range(0.0, x_count_max)
+                        .y_tick_format(TickFormat::Integer)
+                        .y_tick_labels(&top_y_ticks, &top_y_labels)
                         // Shared with the scatter: no x labels or marks.
-                        // Count ticks stay on y, as in matplotlib `tick_params`.
-                        // TODO: Use TickFormat::Integer when the mplot pin exposes it.
                         .x_tick_labels(&[x_low], &[""])
                         .hide_x_ticks(true),
                 );
@@ -564,7 +563,17 @@ fn write_log_joint_scatter(
             let annotation = annotation.clone();
             move |p| {
                 p.scatter(&xs, &ys, scatter_marker_style(color));
-                p.text(text_x, text_y, annotation, TextStyle::new().fontsize(17.0));
+                // Plotters drops `\n` inside a single Text element, so stack
+                // each annotation line explicitly to avoid `r = -0.38n = 115`.
+                for (line_index, line) in annotation.lines().enumerate() {
+                    let y_pos = log_lerp(y_low, y_high, 0.93 - 0.075 * line_index as f64);
+                    p.text(
+                        text_x,
+                        y_pos,
+                        line.to_string(),
+                        TextStyle::new().fontsize(16.0),
+                    );
+                }
                 p.axes(
                     AxesStyle::new()
                         .x_label(xlabel)
@@ -598,9 +607,9 @@ fn write_log_joint_scatter(
                     .y_scale(Scale::Log)
                     .y_range(y_low, y_high)
                     .x_range(0.0, y_count_max)
+                    .x_tick_format(TickFormat::Integer)
+                    .x_tick_labels(&right_x_ticks, &right_x_labels)
                     // Shared with the scatter: no y labels or marks.
-                    // Count ticks stay on x.
-                    // TODO: Use TickFormat::Integer when the mplot pin exposes it.
                     .y_tick_labels(&[y_low], &[""])
                     .hide_y_ticks(true),
             );
@@ -671,7 +680,7 @@ fn write_fitted_trace_plots(
         return Err("No successful fit rows matched the inferred trace CSVs".to_string());
     }
 
-    let local_ylim = percentile_ylim(&corrected_values);
+    let local_ylim = full_range_ylim(&corrected_values);
     let color = sample_color(sample);
     let title = sample_subplot_title(sample, matched_traces, mapping);
     save_fitted_trace_figure(

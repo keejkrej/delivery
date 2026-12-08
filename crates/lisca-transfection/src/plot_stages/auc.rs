@@ -5,7 +5,7 @@ use mplot::prelude::{AxesStyle, BoxplotStyle, GridPos, TickFormat, TickLabelRota
 
 use crate::csv_io::parse_f64;
 use crate::plot::{
-    boxplot_tick_label, boxplot_x_axis_label, figure_builder_single, percentile_ylim,
+    boxplot_tick_label, boxplot_x_axis_label, boxplot_ylim, figure_builder_single,
     remove_stale_plot, sample_labels, save_figure, SAVE_PAD_SINGLE_INCHES,
 };
 use crate::sample::{require_samples, SampleMapping};
@@ -63,8 +63,7 @@ fn write_auc_boxplot(
 
     let figure = figure_builder_single()
         .panel(GridPos::new(1, 1, 1), |p| {
-            let all_values: Vec<f64> = grouped_values.iter().flatten().copied().collect();
-            let (y_low, y_high) = percentile_ylim(&all_values);
+            let (y_low, y_high) = boxplot_ylim(grouped_values);
             p.boxplot(grouped_values, BoxplotStyle::new()).axes(
                 AxesStyle::new()
                     .despine()
